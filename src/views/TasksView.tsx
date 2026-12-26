@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { ScrollView, Text, TextInput, View } from 'react-native'
-import { useStore } from '../../store'
+import { useStore } from '../store'
 import { C, S } from '../theme'
 import { Btn } from '../components/Btn'
 import PageHeader from '../components/PageHeader'

@@ -9,14 +9,14 @@ import {
   TextInput,
   View,
 } from 'react-native'
-import { useStore } from '../../store'
+import { useStore } from '../store'
 import {
   chatWithAgent,
   parsePlan,
   structurePlan,
   type ChatMsg,
   type PlanItem,
-} from '../../core/agent'
+} from '../core/agent'
 import { C, S } from '../theme'
 import { Avatar } from '../components/Avatar'
 import { RichText } from '../components/RichText'

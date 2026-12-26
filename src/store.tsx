@@ -15,7 +15,7 @@ import {
   stopWatch,
   type AwayEvent,
   type PermState,
-} from './src/focusGuard'
+} from './focusGuard'
 
 const STORAGE_KEY = 'study-guard-mobile-v1'
 

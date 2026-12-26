@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react'
 import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { useStore } from '../../store'
+import { useStore } from '../store'
 import PageHeader from '../components/PageHeader'
 import { Avatar } from '../components/Avatar'
 import { C, S } from '../theme'

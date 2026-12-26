@@ -1,7 +1,7 @@
 import React from 'react'
 import { Image, Text, View } from 'react-native'
 import { getPack } from '../packs'
-import type { Persona } from '../../core/types'
+import type { Persona } from '../core/types'
 
 const AVATARS: Record<string, number> = {
   'builtin:tsundere': require('../../assets/avatars/tsundere.png'),

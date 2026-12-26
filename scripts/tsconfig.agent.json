@@ -7,7 +7,7 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "outDir": "./.agent-test-out",
-    "rootDir": "../core"
+    "rootDir": "../src/core"
   },
-  "include": ["../core/agent.ts"]
+  "include": ["../src/core/agent.ts"]
 }

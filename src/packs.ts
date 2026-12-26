@@ -1,6 +1,6 @@
 // 角色包加载器：把自动生成的静态资源表和 pack.json 拼成组件能用的形态
-import { actionTiming, framesOf, motionOf } from '../core/pack'
-import type { FrameRef, PackMeta, SpriteMotion } from '../core/pack'
+import { actionTiming, framesOf, motionOf } from './core/pack'
+import type { FrameRef, PackMeta, SpriteMotion } from './core/pack'
 import { PACK_FRAMES, PACK_METAS } from './packs.generated'
 
 export interface LoadedPack {

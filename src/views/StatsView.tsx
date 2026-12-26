@@ -1,6 +1,6 @@
 import React from 'react'
 import { ScrollView, Text, View } from 'react-native'
-import { useStore } from '../../store'
+import { useStore } from '../store'
 import { C, S } from '../theme'
 import PageHeader from '../components/PageHeader'
 

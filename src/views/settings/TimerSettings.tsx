@@ -1,6 +1,6 @@
 import React from 'react'
 import { ScrollView, Switch, Text, View } from 'react-native'
-import { useStore } from '../../../store'
+import { useStore } from '../../store'
 import { C, S } from '../../theme'
 import { Btn } from '../../components/Btn'
 import { PAGE_PAD } from './shared'

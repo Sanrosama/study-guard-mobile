@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Easing, Image, View } from 'react-native'
 import type { StyleProp, ViewStyle } from 'react-native'
-import { widthForHeight } from '../../core/pack'
-import type { SpriteMotion } from '../../core/pack'
+import { widthForHeight } from '../core/pack'
+import type { SpriteMotion } from '../core/pack'
 import { getPack } from '../packs'
 
 interface Props {

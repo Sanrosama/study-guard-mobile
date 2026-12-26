@@ -31,12 +31,12 @@
 
 ```
 App.tsx                 入口与五个页签壳（专注 / 督学 / 任务 / 统计 / 我的）
-store.tsx               全局状态：计时、任务、统计、存档、守护编排
-src/views/              五个页面、锁屏遮罩、设置子页
-src/components/         头像、角色帧动画、Tab 图标、页头等
+src/store.tsx           全局状态：计时、任务、统计、存档、守护编排
+src/views/              五个页面、锁屏遮罩；设置子页在 src/views/settings/
+src/components/         通用按钮、头像、角色帧动画、Tab 图标、页头等
 src/focusGuard.ts       JS 侧原生桥与降级
-core/                   类型、台词、AI 请求、素材包加载
-data/                   内置人设与默认设置
+src/core/               类型、台词、AI 请求、格式化、素材包规则
+src/data/               内置人设与默认设置
 assets/                 图标与头像
 android/                Android 工程；原生守护在
                         android/app/src/main/java/com/anonymous/studyguardmobile/focus/
