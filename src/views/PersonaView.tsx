@@ -4,11 +4,8 @@ import { useStore } from '../../store'
 import { PERSONAS } from '../../data/personas'
 import type { Persona } from '../../core/types'
 import { C, S } from '../theme'
-import { Btn } from './FocusView'
+import { Btn } from '../components/Btn'
 import { Avatar } from '../components/Avatar'
-
-// 头像组件挪到 components 里，这里继续导出，旧的 import 路径不受影响
-export { Avatar }
 
 const COLORS = ['#ff6b8b', '#8b7cff', '#5ec8b8', '#f08a3c', '#ffb03a', '#4f6ef7']
 

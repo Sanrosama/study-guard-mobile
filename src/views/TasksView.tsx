@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { ScrollView, Text, TextInput, View } from 'react-native'
 import { useStore } from '../../store'
 import { C, S } from '../theme'
-import { Btn } from './FocusView'
+import { Btn } from '../components/Btn'
 import PageHeader from '../components/PageHeader'
 
 export default function TasksView() {

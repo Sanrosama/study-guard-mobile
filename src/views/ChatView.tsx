@@ -18,10 +18,10 @@ import {
   type PlanItem,
 } from '../../core/agent'
 import { C, S } from '../theme'
-import { Avatar } from './PersonaView'
+import { Avatar } from '../components/Avatar'
 import { RichText } from '../components/RichText'
 import PageHeader from '../components/PageHeader'
-import { Btn } from './FocusView'
+import { Btn } from '../components/Btn'
 
 interface UIMsg extends ChatMsg {
   id: string

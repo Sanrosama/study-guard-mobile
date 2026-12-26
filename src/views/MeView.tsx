@@ -5,7 +5,7 @@ import PageHeader from '../components/PageHeader'
 import { Avatar } from '../components/Avatar'
 import { C, S } from '../theme'
 import PersonaView from './PersonaView'
-import { AboutSettings, AiSettings, StudyModeSettings, TimerSettings } from './SettingsView'
+import { AboutSettings, AiSettings, StudyModeSettings, TimerSettings } from './settings'
 
 /** 「我的」里可以进入的二级页；null = 停在「我的」首页 */
 export type MeSub = null | 'persona' | 'mode' | 'timer' | 'ai' | 'about'

@@ -4,10 +4,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { Persona, Scene, Session, Settings, Task } from './core/types'
 import { DEFAULT_SETTINGS, PERSONAS } from './data/personas'
 import { pickLine } from './core/quotes'
+import { fmtAway } from './core/format'
 import {
   checkPermissions,
   ensureNotificationPermission,
-  fmtAway,
   isRunning,
   isSupported,
   pollEvents,

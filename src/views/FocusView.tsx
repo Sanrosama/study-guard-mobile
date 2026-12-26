@@ -5,7 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from '../../store'
 import PetSprite from '../components/PetSprite'
 import { Avatar } from '../components/Avatar'
-import { fmtAway, openOverlaySettings, openUsageSettings } from '../focusGuard'
+import { openOverlaySettings, openUsageSettings } from '../focusGuard'
+import { fmtAway } from '../../core/format'
+import { Btn } from '../components/Btn'
 import { C, fmt, S } from '../theme'
 
 const PHASE_LABEL: Record<string, string> = {
@@ -280,27 +282,5 @@ function LinkBtn({ label, onPress }: { label: string; onPress: () => void }) {
     <Pressable onPress={onPress} hitSlop={8} style={{ paddingVertical: 8, paddingHorizontal: 6 }}>
       <Text style={{ fontSize: 13, color: C.sub }}>{label}</Text>
     </Pressable>
-  )
-}
-
-export function Btn({
-  label,
-  primary,
-  onPress,
-  large,
-}: {
-  label: string
-  primary?: boolean
-  onPress: () => void
-  large?: boolean
-}) {
-  return (
-    <Text
-      onPress={onPress}
-      numberOfLines={1}
-      style={[S.btn, primary && S.btnPrimary, large && { paddingVertical: 15, borderRadius: 16 }]}
-    >
-      <Text style={[S.btnText, primary && S.btnPrimaryText, large && { fontSize: 17 }]}>{label}</Text>
-    </Text>
   )
 }

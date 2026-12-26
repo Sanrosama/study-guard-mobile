@@ -156,11 +156,3 @@ export async function pollEvents(): Promise<AwayEvent[]> {
 export function canEnforce(perm: PermState): boolean {
   return isSupported && perm.usage && perm.overlay
 }
-
-export function fmtAway(ms: number): string {
-  const total = Math.max(0, Math.round(ms / 1000))
-  if (total < 60) return `${total} 秒`
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return s > 0 ? `${m} 分 ${s} 秒` : `${m} 分钟`
-}

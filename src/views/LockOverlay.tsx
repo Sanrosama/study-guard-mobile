@@ -5,8 +5,8 @@ import type { Persona } from '../../core/types'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from '../../store'
 import PetSprite from '../components/PetSprite'
-import { fmtAway } from '../focusGuard'
-import { Avatar } from './PersonaView'
+import { fmtAway } from '../../core/format'
+import { Avatar } from '../components/Avatar'
 import { fmt } from '../theme'
 
 const HOLD_MS = 3000
