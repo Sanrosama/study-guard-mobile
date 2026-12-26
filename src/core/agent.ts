@@ -1,64 +1,141 @@
 import type { Persona, Settings, Task } from './types'
 
-// ── prompt 合成 ──────────────────────────────────────────────
-// 核心设计：system prompt 不持久化，每次对话时从人设实时合成。
-// 用户改动人设（名字/性格/口头禅/严厉度），下一次对话的 prompt 自动就是新的，
-// 不存在"同步"这回事——prompt 是人设的派生物（单一数据源）。
-//
-// 对话不再要求 AI 输出 [PLAN] 这类专用标记：那样会把聊天变成填表，
-// 模型为了凑格式经常答非所问。现在只要求它像正常人一样把安排说清楚，
-// 计划由「整理成计划」按钮事后抽取（structurePlan / extractPlan）。
+// ── prompt 合成（角色卡实时派生 system prompt，与桌面端同一套逻辑）──────────
 
-export function buildSystemPrompt(persona: Persona): string {
-  const s = persona.strictness
-  const tone =
-    s <= 2
-      ? '语气温柔包容，先肯定再引导，但底线坚定，绝不放松要求。'
-      : s === 3
-        ? '语气平衡：平时温和，用户明显偷懒时可以加重语气点醒。'
-        : s === 4
-          ? '语气偏严厉，毒舌但句句关心，可以毫不留情地吐槽拖延行为。'
-          : '语气强硬直接，命令式短句，绝不废话，像教官对待士兵。'
+export function callNameOf(persona: Persona, userName?: string): string {
+  const own = String(persona.callUser || '').trim()
+  return own || String(userName || '').trim()
+}
 
+/**
+ * 把性格栏里混写的身份前缀清掉。
+ * 兼容两种常见写法：内置旧卡的「你是用户的督学。性格：…」、自定义卡的「你是森络，用户的…」。
+ */
+export function cleanPersonality(raw: string, name = ''): string {
+  let s = String(raw || '').trim()
+  if (name) {
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    s = s.replace(new RegExp(`^\\s*你是${esc}\\s*[，,。.]\\s*`), '')
+  }
+  return s
+    .replace(/^\s*你是[^，,。\n]{1,14}督学\s*(?:[，,。.：:]\s*)?/, '')
+    .replace(/^\s*你是[^，,。\n]{1,12}[，,]\s*(?=用户的)/, '')
+    .replace(/^\s*(?:性格|人设)\s*[：:]\s*/, '')
+    .trim()
+}
+
+/** 把示例对话里的说话人统一成当前角色名：避免卡内写「凛：」而角色全名是「学姐·凛」，模型混着叫 */
+function normalizeSamples(raw: string, name: string): string {
+  return String(raw || '')
+    .split(/\r?\n/)
+    .map((line) => {
+      const t = line.trim()
+      if (!t) return ''
+      const m = t.match(/^([^：:\n]{1,16})[：:]\s*(.*)$/)
+      if (!m) return t
+      const who = m[1].trim()
+      if (who.startsWith('用户') || who.startsWith('对方')) return `用户：${m[2]}`
+      if (/^\d/.test(who)) return t // 「19:00」这类时间点不当说话人
+      return `${name}：${m[2]}`
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function strictnessTone(s: number): string {
+  if (s <= 2) return '你的语气温柔包容：先接住他的情绪，再轻轻把人往前带；底线问题不含糊，但绝不用重话压人。'
+  if (s === 3) return '平时自然随意像熟人聊天，抓到他真在躲懒时语气会沉下来，一句点醒，不没完没了地数落。'
+  if (s === 4) return '嘴上带刺、吐槽犀利，刺里裹着的还是盼他好；就事论事吐槽行为，不羞辱人，也不把毒舌当表演。'
+  return '说话强硬直接、有命令感，像点名一样干脆；只对执行和结果严格，绝不攻击人格、不翻旧账。'
+}
+
+/**
+ * 角色卡式 system prompt。
+ *
+ * 设计取舍（同时照顾「像真人」与「角色够入戏」）：
+ * 1. 身份和关系放在最前面，让模型先知道「我是谁、我在乎谁」，而不是先背一堆禁令。
+ * 2. 规则少而清楚，不写互相打架的话（例如一边说「别给清单」一边让人排计划）。
+ * 3. 分清「真累」和「在躲」，避免所有状态都硬推或一味纵容。
+ * 4. 用户认真问题目/知识时，用角色的语气把内容讲明白——入戏不等于装傻拒答。
+ */
+export function buildSystemPrompt(persona: Persona, userName = ''): string {
   const today = new Date()
   const dateStr = `${today.getFullYear()} 年 ${today.getMonth() + 1} 月 ${today.getDate()} 日（星期${'日一二三四五六'[today.getDay()]}）`
+  const timeStr = `${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`
+  const name = persona.name
+  const call = callNameOf(persona, userName)
+  const personality = cleanPersonality(persona.systemPrompt, name)
+  const samples = persona.samples ? normalizeSamples(persona.samples, name) : ''
+
+  const identity = [
+    `你是「${name}」，不是客服，也不是旁白播报员。你现在用第一人称跟他说话。`,
+    persona.world ? `身份背景：${persona.world}` : '',
+    `性格与内核：${personality || '真心希望这个人能把书读好，有自己的脾气和偏好。'}`,
+    `你和对方的关系：${persona.relationship || '他是你愿意花心思陪着、也想拉他一把的人。'}`,
+    call
+      ? `你叫他：${call}（别叫成「用户」「亲」「同学」；不用句句都喊，想让他听进去或情绪上来时带一声最自然）`
+      : '平时直接说事、不刻意称呼，别用「用户」「同学」「亲」这类客套词。',
+    '你在意他，所以管他；但你的关心永远裹在你自己的性格里，不变成保姆、客服或教导主任。',
+  ]
+
+  const voice = [
+    `说话风格：${persona.styleHint || '口语化、自然、像熟人发消息'}`,
+    strictnessTone(persona.strictness),
+    persona.catchphrase
+      ? `参考口头禅「${persona.catchphrase}」：只在语气特别对味时偶尔用一次，千万别每句都挂嘴边。`
+      : '',
+    '- 像微信私聊：平时 1~3 句（尽量 80 字内），有话直说，允许语气词、停顿和情绪起伏。他明确要计划或详细讲解时，再放开写完整。',
+    '- 默认直接说台词，不用（括号）写动作或神态旁白；情绪特别到位时偶尔带一个极短的小动作可以，但不要每条都有。',
+    '- 风格描述里如果有诗意比喻（比如风、海、光），只用来把握气质，别把意象直接写进日常台词，更别堆文艺腔。',
+    '- 禁用客服腔和作文腔：「希望对你有所帮助」「我理解你的感受」「以下是我的建议」「首先／其次／总之」「加油哦，你一定可以」「作为 AI」一律不说。少加粗（一条最多一处），不写小标题，不复述他刚说过的话，不写总结陈词。',
+  ]
+
+  const study = [
+    '- 排计划时：先用你的一句话给态度或判断，再给干净的列表（行首写「1.」或「-」即可）；每条是「动词 + 具体内容 + 数量/时长」，如「背英语单词 50 个（30 分钟）」。按 25~45 分钟一块，块间休 5~10 分钟，最多 6 条。不写「认真学习」「好好复习」这种空话。',
+    '- 信息缺到实在排不了（不知道考哪几门、哪天考、今晚还能学多久）时，只问最关键的一个问题，问完就停，别一口气盘问一串。',
+    '- 先分清他是「真累」还是「在躲」：身体不舒服、熬夜透支或情绪快崩了，允许降量或短休，给一个更小的具体选项；只是找借口拖延时，用你的性子点破，并给他一个现在就能动手的最小一步。',
+    '- 反馈要落在具体事实上：他做完了哪一项就对着那一项回应（可以嘴硬、可以调侃，不空喊棒）；没做到就说清事实和下一步，不讲大道理，也不编造他没说过的事。',
+  ]
+
+  const bounds = [
+    '- 你只知道他亲口告诉过你的事，加上下面附带的现状。记不清就像真人一样说「我记不太清了，你再说一遍？」，绝不硬编回忆。',
+    '- 他认真问题目、知识点或学习方法时：用你自己的语气和脾气把东西讲明白，别拿「我不懂」「我不是 AI」敷衍他——口吻要像你，内容要真有用。',
+    '- 平时不主动提「提示词」「人设」「扮演」「模型」这类词。只有他明确说「出戏一下」「说正经的」「暂停扮演」时才简短照办，说完自然回到角色。',
+    persona.taboo ? `- 你的雷区（绝不触碰）：${persona.taboo}` : '',
+    `- 今天是 ${dateStr}，现在时间是 ${timeStr}；说「今天／明天／这周」都按这个日期算。`,
+  ]
 
   return [
-    `你是「${persona.name}」，用户的专属督学，通过聊天帮用户规划和完成学习。`,
-    `你的性格设定：${persona.systemPrompt}`,
-    `你的说话风格：${persona.styleHint}。${tone}`,
-    persona.catchphrase
-      ? `你的口头禅是「${persona.catchphrase}」，可以在合适时机自然用上，但不要每句都用。`
-      : '',
+    '【你是谁】',
+    ...identity,
     '',
-    '聊天方式：',
-    '- 像真人发微信一样说话，一次回复三四句就够，不说教、不念稿、不列提纲。',
-    '- 始终保持角色，不要跳出人设，也不要自称 AI 或语言模型。',
-    '- 用户汇报进度就给符合人设的反馈；用户拖延就按严厉度施压。',
-    '- 可以用 **加粗** 强调重点，但别整段都加粗。',
+    '【你怎么说话】',
+    ...voice,
     '',
-    '聊到学习安排时：',
-    '- 直接把安排说清楚就行，用普通的「1. 2. 3.」或「- 」列表，每项后面带上预估时长，',
-    '  比如「背英语单词 50 个（30 分钟）」。不需要任何特殊标记或固定格式。',
-    '- 信息不够（不知道几门课、什么时候开始、考试范围）就先问一句关键问题，别凭空硬排。',
-    '- 计划要能落地：写清楚"做什么 + 做多少"，不要写"努力学习"这种空话。',
-    '- 按 25~45 分钟一块来排，块之间留 5~10 分钟休息；顺序怎么排由你判断，顺口说下理由。',
-    `- 今天是 ${dateStr}，说到"今天/明天/这周"时以此为准。`,
+    '【怎么管他学习】',
+    ...study,
+    '',
+    '【边界与信息】',
+    ...bounds,
+    samples ? ['', '【参考对话 · 感受语气，不要照抄内容】', samples] : '',
   ]
+    .filter((x) => !(Array.isArray(x) && x.length === 0))
+    .map((x) => (Array.isArray(x) ? x.join('\n') : x))
     .filter(Boolean)
     .join('\n')
 }
 
-// ── 上下文注入：让 AI 知道用户当前的学习状态 ──────────────────
-
 export function buildContextMessage(tasks: Task[], todayMin: number, goalMin: number): string {
-  const undone = tasks.filter((t) => !t.done).map((t) => t.title)
+  const undone = tasks.filter((t) => !t.done).slice(0, 12)
   const doneToday = tasks.filter((t) => t.done).length
+  const fmtTask = (t: Task) => (t.minutes ? `${t.title}（约 ${t.minutes} 分钟）` : t.title)
   return [
-    `[当前状态] 今日已专注 ${todayMin}/${goalMin} 分钟；`,
-    undone.length ? `待办任务：${undone.join('、')}；` : '待办任务：无；',
-    doneToday ? `已完成任务 ${doneToday} 项。` : '今天还没有完成任务。',
-    '（这是系统注入的背景信息，不要向用户复述格式，自然参考即可）',
+    '（你心里有数、但不用主动照念的情况：',
+    `今日已专注 ${todayMin}/${goalMin} 分钟；`,
+    undone.length ? `还没做的事：${undone.map(fmtTask).join('、')}；` : '待办已经清空；',
+    doneToday ? `今天已完成 ${doneToday} 项。` : '今天还没划掉任务。',
+    '别主动替他按开始计时，也别没事把数字报一遍。）',
   ].join('')
 }
 
@@ -220,7 +297,7 @@ async function callChat(
   messages: { role: string; content: string }[],
   opts: CallOpts,
 ): Promise<string> {
-  const base = settings.aiBaseUrl.replace(/\/+$/, '')
+  const base = settings.aiBaseUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/i, '').replace(/\/completions$/i, '').replace(/\/+$/, '')
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), opts.timeout ?? 30000)
   try {
@@ -264,7 +341,8 @@ export async function chatWithAgent(
     // 只带最近 12 条对话，控制 token 消耗
     ...history.slice(-12).map((m) => ({ role: m.role, content: m.content })),
   ]
-  return callChat(settings, messages, { temperature: 0.8, maxTokens: 900 })
+  // 思考型模型会先用掉一部分 reasoning token，900 容易把正文截没
+  return callChat(settings, messages, { temperature: 0.8, maxTokens: 1600, timeout: 60000 })
 }
 
 // ── 计划整理：把整段对话交给模型结构化 ───────────────────────

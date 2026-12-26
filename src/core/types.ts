@@ -35,6 +35,16 @@ export interface Persona {
   catchphrase: string
   /** 严厉程度 1-5：影响唠叨频率、锁机强度 */
   strictness: number
+  /** 可选角色卡：身份背景（不填则由性格描述承担） */
+  world?: string
+  /** 可选角色卡：与用户的关系 */
+  relationship?: string
+  /** 可选角色卡：对用户的专属称呼（优先于其他默认叫法） */
+  callUser?: string
+  /** 可选角色卡：雷区（绝不会做的事） */
+  taboo?: string
+  /** 可选角色卡：示例对话（「用户：」「名字：」分行） */
+  samples?: string
   lines: LineBank
   custom?: boolean
 }
