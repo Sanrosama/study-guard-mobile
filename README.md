@@ -45,22 +45,31 @@ scripts/                开发辅助脚本（本地模拟 AI 服务、打包辅�
 
 ## 运行
 
-环境：Node.js 18+、Android 端建议 JDK 17 与 Android SDK。
+环境：Node.js 18+、Android 端需要 JDK 17 与 Android SDK，并配置好 `JAVA_HOME`、`ANDROID_HOME`。
+
+原生守护模块是手写的 Kotlin 代码，直接保存在 `android/` 目录里。因此请统一走下面的 Gradle 脚本构建：**不要执行 `expo prebuild --clean`，也不要直接运行 `expo run:android`**，避免 Expo 模板同步覆盖手改的原生配置。Expo Go 不含这些原生模块，不能使用。
+
+检查与本地测试：
 
 ```bash
 npm install
-npm run start        # 启动 Expo 开发服务器（界面预览；Expo Go 不含自定义原生模块）
-npm run android      # 连接设备或模拟器运行
+npm run typecheck    # TypeScript 类型检查
+npm run test:agent   # AI prompt 与计划抽取的本地测试（自动启动 mock 服务，不需要真实密钥）
 ```
 
-原生守护、悬浮窗需要自定义原生代码，Expo Go 里不可用，需构建并安装 APK：
+方式一：打独立 Release APK（不依赖电脑上的开发服务器，日常自用推荐）
 
 ```bash
-cd android
-./gradlew assembleRelease
+npm run build:apk
+# 产物在 android/app/build/outputs/apk/release/，用 adb install -r 安装即可
 ```
 
-产物在 `android/app/build/outputs/apk/release/`。
+方式二：连接模拟器 / 真机调试 JS（Debug 包运行时要连着 Metro）
+
+```bash
+npm run start        # 终端 A：先启动 Expo 开发服务器
+npm run android      # 终端 B：通过 Gradle 构建 Debug 包并安装到已连接的设备
+```
 
 ## Android 权限
 
@@ -78,7 +87,7 @@ cd android
 - 本应用面向**自律**场景，防的是手滑切到别的应用，**不是对抗性的家长管控**：强行停止、多任务划掉、清除应用数据、撤销权限、小窗 / 分屏、系统级弹窗等都可以绕过。
 - 不同厂商 ROM 的后台保活策略会影响守护服务的存活，长时间离开前建议先在真机上确认。
 - 深度模式的离开阈值（默认 15 秒）、破功次数上限（默认 3 次）与最短离开时长（3 秒）为内置默认值。
-- 当前为个人自用版本，未接入自动化测试与发布签名，数据仅保存在本机。
+- 当前为个人自用版本：AI 模块有本地测试脚本（`npm run test:agent`），计时与界面尚未接入自动化测试，也未配置正式发布签名；数据仅保存在本机。
 
 ## 声明
 

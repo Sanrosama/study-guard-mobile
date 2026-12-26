@@ -22,13 +22,13 @@ const check = (name, ok, extra = '') => {
 
 // ── 2. prompt 合成（人设 → prompt 实时派生）──
 const strictPersona = {
-  id: 't1', name: '森络', strictness: 5,
+  id: 't1', name: '测试学姐', strictness: 5,
   systemPrompt: '退伍教官转型督学，信奉令行禁止。',
   styleHint: '短句、命令式、偶尔毒舌',
   catchphrase: '别废话，坐下。',
 }
 const p1 = agent.buildSystemPrompt(strictPersona)
-check('prompt 含人设名', p1.includes('森络'))
+check('prompt 含人设名', p1.includes('测试学姐'))
 check('prompt 含性格设定', p1.includes('退伍教官'))
 check('prompt 含口头禅', p1.includes('别废话，坐下。'))
 check('strictness=5 → 强硬语气', p1.includes('强硬直接'))
@@ -39,7 +39,7 @@ check('prompt 注入了今天日期（相对时间可用）', /今天是 \d{4} �
 const p2 = agent.buildSystemPrompt({ ...strictPersona, name: '小满', strictness: 1, catchphrase: '' })
 check('strictness=1 → 温柔语气', p2.includes('温柔包容'))
 check('无口头禅时该句被剔除', !p2.includes('口头禅'))
-check('改人设 → prompt 立即不同（自动同步）', p2.includes('小满') && !p2.includes('森络'))
+check('改人设 → prompt 立即不同（自动同步）', p2.includes('小满') && !p2.includes('测试学姐'))
 
 // ── 3. 旧版 [PLAN] 兼容解析 ──
 const legacy = '给你排好了，照做。\n\n[PLAN]\n背单词 | 30\n- 数学卷子一套 | 45\n无分钟数的任务\n[/PLAN]\n有问题再叫我。'
@@ -111,7 +111,7 @@ check('计划项标题干净（去掉加粗）', fromReply[0].title === '背英�
 const log = mockLog.join('')
 check('mock 收到正确鉴权头', log.includes('Bearer test-key-123'))
 check('mock 收到模型名', log.includes('deepseek-chat'))
-check('system#1 是人设 prompt', log.includes('森络'))
+check('system#1 是人设 prompt', log.includes('测试学姐'))
 check('system#2 注入了当前状态（待办任务）', log.includes('背单词') && log.includes('数学卷子'))
 check('最后一条是用户消息', log.includes('帮我安排今晚的学习计划'))
 
