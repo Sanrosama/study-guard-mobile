@@ -1,5 +1,5 @@
 import React from 'react'
-import { Text } from 'react-native'
+import { Pressable, Text } from 'react-native'
 import { S } from '../theme'
 
 export function Btn({
@@ -14,12 +14,24 @@ export function Btn({
   large?: boolean
 }) {
   return (
-    <Text
+    <Pressable
       onPress={onPress}
-      numberOfLines={1}
-      style={[S.btn, primary && S.btnPrimary, large && { paddingVertical: 15, borderRadius: 16 }]}
+      accessibilityRole="button"
+      accessibilityLabel={label === '－' ? '减少' : label === '＋' ? '增加' : label}
+      android_ripple={{
+        color: primary ? 'rgba(255,255,255,0.24)' : 'rgba(79,110,247,0.12)',
+        borderless: false,
+      }}
+      style={({ pressed }) => [
+        S.btn,
+        primary && S.btnPrimary,
+        large && { paddingVertical: 15, borderRadius: 16 },
+        pressed && { opacity: 0.8, transform: [{ scale: 0.98 }] },
+      ]}
     >
-      <Text style={[S.btnText, primary && S.btnPrimaryText, large && { fontSize: 17 }]}>{label}</Text>
-    </Text>
+      <Text numberOfLines={1} style={[S.btnText, primary && S.btnPrimaryText, large && { fontSize: 17 }]}>
+        {label}
+      </Text>
+    </Pressable>
   )
 }

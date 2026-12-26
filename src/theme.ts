@@ -18,20 +18,31 @@ export const S = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
     marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#eef0f6',
+    shadowColor: '#1a1d2e',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 1,
   } as ViewStyle,
   ctitle: {
     fontSize: 14,
     fontWeight: '600',
-    color: C.sub,
-    marginBottom: 10,
+    color: '#3d4254',
+    marginBottom: 12,
+    letterSpacing: 0.2,
   } as TextStyle,
   btn: {
     paddingVertical: 10,
-    paddingHorizontal: 18,
+    paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: C.line,
+    backgroundColor: '#eef0f7',
+    borderWidth: 1,
+    borderColor: '#e3e6f2',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   } as ViewStyle,
   btnText: {
     fontSize: 15,
@@ -40,6 +51,7 @@ export const S = StyleSheet.create({
   } as TextStyle,
   btnPrimary: {
     backgroundColor: '#4f6ef7',
+    borderColor: '#4f6ef7',
   } as ViewStyle,
   btnPrimaryText: {
     color: '#fff',
@@ -47,7 +59,7 @@ export const S = StyleSheet.create({
   hint: {
     fontSize: 12,
     color: C.sub,
-    lineHeight: 18,
+    lineHeight: 19,
   } as TextStyle,
 })
 
