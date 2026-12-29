@@ -149,7 +149,46 @@ const bad = await agent.structurePlan({ ...settings, aiKey: 'wrong-key' }, [
 ])
 check('整理时鉴权失败 → 返回 error 而不是抛异常', !!bad.error && bad.items.length === 3)
 
-mock.kill()
+// ── 9. 本地台词引擎：最近不重复 + 口头禅硬拼收敛 ──
+const quotes = require(path.join(outDir, 'quotes.js'))
+{
+  quotes._resetRecentLines()
+  const bank4 = ['甲句', '乙句', '丙句', '丁句']
+  // rand 恒为 0：若不去重会永远抽第 1 句；开启去重后前 4 次应依次拿满 4 句
+  const seq = []
+  for (let i = 0; i < 4; i++) {
+    seq.push(quotes.pickNoRepeat(bank4, seq, 3, () => 0).line)
+  }
+  check('pickNoRepeat：4 句库第一轮 4 句各出现一次', new Set(seq).size === 4, seq.join('/'))
+
+  // 极值边界：只剩 2 句时 rand 恒为 0 也应交替出现，不会死磕第一句
+  const pairSeq = []
+  let h = []
+  for (let i = 0; i < 4; i++) {
+    const r = quotes.pickNoRepeat(['左', '右'], h, 3, () => 0)
+    h = r.recent
+    pairSeq.push(r.line)
+  }
+  check('pickNoRepeat：只剩 2 句时也不连着重复', pairSeq[0] !== pairSeq[1] && pairSeq[1] !== pairSeq[2], pairSeq.join('/'))
+
+  const testP = { id: 't-poke', name: '测试学姐', catchphrase: '口头禅在此。', lines: { lock: ['立刻归位，现在'], idle: ['走开 {away} 了。'] } }
+  quotes._resetRecentLines()
+  // 在 lock 场景强制触发 rand=0（低于 8%），也绝不缀口头禅（威慑场景不串味）
+  const lockLine = quotes.pickLine(testP, 'lock', {}, { rand: () => 0 })
+  check('锁机威慑场景不硬拼口头禅', lockLine === '立刻归位，现在', lockLine)
+
+  quotes._resetRecentLines()
+  // greet 场景没有标点结尾的原句：触发口头禅时自动补句号分隔
+  const greetP = { ...testP, lines: { greet: ['今天也交给我吧'] } }
+  const greetLine = quotes.pickLine(greetP, 'greet', {}, { rand: () => 0 })
+  check('轻松场景偶发缀口头禅时标点分隔干净', greetLine === '今天也交给我吧。 口头禅在此。', greetLine)
+
+  quotes._resetRecentLines()
+  // 偶发概率 < 8% 之外不缀：rand 返回 0.5（>= 0.08）时原句保持原样
+  const plainLine = quotes.pickLine(greetP, 'greet', {}, { rand: () => 0.5 })
+  check('口头禅硬拼概率收敛到 8% 以下', plainLine === '今天也交给我吧', plainLine)
+}
+
 await new Promise((r) => setTimeout(r, 300))
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)

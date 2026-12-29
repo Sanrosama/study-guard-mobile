@@ -9,5 +9,5 @@
     "outDir": "./.agent-test-out",
     "rootDir": "../src/core"
   },
-  "include": ["../src/core/agent.ts"]
+  "include": ["../src/core/agent.ts", "../src/core/quotes.ts"]
 }
