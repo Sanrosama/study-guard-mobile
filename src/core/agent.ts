@@ -213,13 +213,59 @@ export function parseMemoryList(raw: string, existing: string[] = []): string[] 
   return added
 }
 
-export function buildContextMessage(tasks: Task[], todayMin: number, goalMin: number): string {
+export interface DayFacts {
+  todayMin: number
+  goalMin: number
+  doneCount?: number
+  awayTodayCount?: number
+  streak?: number
+}
+
+function daySignalLines(awayTodayCount?: number, streak?: number): string[] {
+  const out: string[] = []
+  if (awayTodayCount && awayTodayCount > 0) {
+    out.push(`今天摸鱼被抓 ${awayTodayCount} 次${awayTodayCount >= 3 ? '，次数偏多，语气可以更严一些' : '，次数还少不用上纲上线'}；`)
+  }
+  if (streak && streak >= 3) out.push(`已连续专注 ${streak} 天，状态不错；`)
+  return out
+}
+
+export function buildDayFactsLine(f: DayFacts): string {
+  return [
+    `今日已专注 ${f.todayMin}/${f.goalMin} 分钟`,
+    typeof f.doneCount === 'number' ? (f.doneCount > 0 ? `已完成 ${f.doneCount} 项任务` : '还没完成任务') : '',
+    f.awayTodayCount && f.awayTodayCount > 0 ? `摸鱼被抓 ${f.awayTodayCount} 次` : '',
+    f.streak && f.streak >= 3 ? `连续专注 ${f.streak} 天` : '',
+  ].filter(Boolean).join('，') + '。'
+}
+
+/** 每日第一次打开时的开局问候：本地模板零 token，语气随严厉度走（两端一致） */
+export function buildDailyGreeting(persona: Persona, userName = ''): string {
+  const call = callNameOf(persona, userName)
+  const prefix = call ? `${call}，` : ''
+  const s = persona.strictness
+  if (s <= 2) {
+    return `${prefix}今天不用贪多，先挑一件最要紧的事跟我说：你打算先完成哪一样？我帮你盯着进度。`
+  }
+  if (s === 3) {
+    return `${prefix}今天先定个小目标——你最想先拿下哪件事？说具体一点，我才好盯着你。`
+  }
+  return `${prefix}别一坐下就磨蹭。报一下今天第一项要完成的事和大概多久，我们直接开始。`
+}
+
+export interface ContextExtra {
+  awayTodayCount?: number
+  streak?: number
+}
+
+export function buildContextMessage(tasks: Task[], todayMin: number, goalMin: number, extra?: ContextExtra): string {
   const undone = tasks.filter((t) => !t.done).slice(0, 12)
   const doneToday = tasks.filter((t) => t.done).length
   const fmtTask = (t: Task) => (t.minutes ? `${t.title}（约 ${t.minutes} 分钟）` : t.title)
   return [
     '（你心里有数、但不用主动照念的情况：',
     `今日已专注 ${todayMin}/${goalMin} 分钟；`,
+    ...daySignalLines(extra?.awayTodayCount, extra?.streak),
     undone.length ? `还没做的事：${undone.map(fmtTask).join('、')}；` : '待办已经清空；',
     doneToday ? `今天已完成 ${doneToday} 项。` : '今天还没划掉任务。',
     '别主动替他按开始计时，也别没事把数字报一遍。）',
@@ -443,10 +489,11 @@ export async function chatWithAgent(
   history: ChatMsg[],
   tasks: Task[],
   todayMin: number,
+  extra?: ContextExtra,
 ): Promise<string> {
   const messages = [
     { role: 'system', content: buildSystemPrompt(persona, '', settings.memories) },
-    { role: 'system', content: buildContextMessage(tasks, todayMin, settings.dailyGoalMin) },
+    { role: 'system', content: buildContextMessage(tasks, todayMin, settings.dailyGoalMin, extra) },
     // 只带最近 12 条对话，控制 token 消耗
     ...history.slice(-12).map((m) => ({ role: m.role, content: m.content })),
   ]

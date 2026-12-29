@@ -116,6 +116,8 @@ export interface Settings {
   memories?: string[]
   /** 是否自动从每轮聊天里提炼新的长期记忆（默认关） */
   memoryAuto?: boolean
+  /** 每日开局问候最后发送日期（本地 YYYY-MM-DD），防止同一天反复发 */
+  lastDailyGreetDate?: string
 }
 
 export interface Stats {

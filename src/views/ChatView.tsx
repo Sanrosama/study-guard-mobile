@@ -9,8 +9,10 @@ import {
   TextInput,
   View,
 } from 'react-native'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useStore } from '../store'
 import {
+  buildDailyGreeting,
   chatWithAgent,
   extractMemories,
   parsePlan,
@@ -36,6 +38,12 @@ interface UIMsg extends ChatMsg {
 let seq = 0
 const nid = () => `m${Date.now()}_${seq++}`
 
+const CHAT_STORAGE_KEY = 'study-guard-mobile-chat-v1'
+
+function localDayStr(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 const clampMin = (n: number) => Math.max(5, Math.min(240, Math.round(n) || 25))
 /** 去掉标题尾部的「（30 分钟）」，用于查重 */
 const normTitle = (s: string) => s.replace(/[（(]\s*\d+\s*分钟\s*[)）]\s*$/, '').replace(/\s/g, '')
@@ -43,29 +51,57 @@ const normTitle = (s: string) => s.replace(/[（(]\s*\d+\s*分钟\s*[)）]\s*$/,
 export default function ChatView({ onOpenAiSettings }: { onOpenAiSettings?: () => void }) {
   const st = useStore()
   const [msgs, setMsgs] = useState<UIMsg[]>([])
+  const [chatLoaded, setChatLoaded] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [structuring, setStructuring] = useState(false)
   const [draft, setDraft] = useState<PlanItem[] | null>(null)
   const scrollRef = useRef<React.ElementRef<typeof ScrollView> | null>(null)
+  const greetChecked = useRef(false)
 
   const p = st.persona
   const configured = st.settings.aiEnabled && st.settings.aiKey.trim().length > 0
   const hasUserMsg = msgs.some((m) => m.role === 'user')
 
-  // 开场白：进入聊天页且还没说过话时，督学先打个招呼（走台词引擎，不消耗 API）
+  // 启动时恢复上次聊天记录（最近 50 条，不恢复系统提示与错误横幅）
   useEffect(() => {
-    if (msgs.length === 0 && configured) {
-      setMsgs([
-        {
-          id: nid(),
-          role: 'assistant',
-          content: `${p.name}上线。今天想学点什么？让我给你排个计划，还是你先说说情况？`,
-        },
-      ])
+    ;(async () => {
+      try {
+        const raw = await AsyncStorage.getItem(CHAT_STORAGE_KEY)
+        if (raw) {
+          const arr = JSON.parse(raw)
+          if (Array.isArray(arr)) setMsgs(arr.slice(-50))
+        }
+      } catch {
+        /* 本地缓存损坏就重新开场 */
+      }
+      setChatLoaded(true)
+    })()
+  }, [])
+
+  // 聊天记录落盘：切后台或重启 App 后对话还在
+  useEffect(() => {
+    if (!chatLoaded) return
+    const keep = msgs.filter((m) => !m.notice && !m.error).slice(-50)
+    AsyncStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(keep)).catch(() => {})
+  }, [chatLoaded, msgs])
+
+  // 每日第一次打开时以角色口吻发一条「今日开局问候」（本地模板零 token，按天去重）
+  useEffect(() => {
+    if (!chatLoaded || greetChecked.current) return
+    greetChecked.current = true
+    const today = localDayStr()
+    if (st.settings.lastDailyGreetDate !== today) {
+      const last = msgs.length ? msgs[msgs.length - 1] : undefined
+      // 十分钟内刚聊过就不硬插问候，避免打断正聊的话题
+      const msgAt = (last as any)?.at || 0
+      if (!last || Date.now() - msgAt > 10 * 60_000) {
+        setMsgs((prev) => [...prev, { id: nid(), role: 'assistant', content: buildDailyGreeting(p) }])
+      }
+      st.updateSettings({ lastDailyGreetDate: today })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [configured])
+  }, [chatLoaded])
 
   const scrollToEnd = () => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80)
 
@@ -81,7 +117,10 @@ export default function ChatView({ onOpenAiSettings }: { onOpenAiSettings?: () =
     scrollToEnd()
     try {
       const history: ChatMsg[] = [...msgs, userMsg].map(({ role, content }) => ({ role, content }))
-      const reply = await chatWithAgent(st.settings, p, history, st.tasks, st.todayMin)
+      const reply = await chatWithAgent(st.settings, p, history, st.tasks, st.todayMin, {
+        awayTodayCount: st.todayAwayCount,
+        streak: st.streak,
+      })
       // 兼容旧版 [PLAN] 块：真出现了就拆出来，别把标记露给用户
       const { display, plan } = parsePlan(reply)
       append({

@@ -26,11 +26,19 @@ const nextTaskId = () => `${Date.now().toString(36)}-${(taskSeq++).toString(36)}
 
 export type Phase = 'idle' | 'focus' | 'break' | 'longBreak'
 
+export interface PersonaSnapshotItem {
+  at: number
+  reason: 'overwrite' | 'delete'
+  persona: Persona
+}
+
 interface PersistState {
   settings: Settings
   customPersonas: Persona[]
   tasks: Task[]
   sessions: Session[]
+  awayStats?: { date: string; count: number }
+  personaSnapshots?: PersonaSnapshotItem[]
 }
 
 interface Store extends PersistState {
@@ -54,7 +62,13 @@ interface Store extends PersistState {
   selectPersona: (id: string) => void
   saveCustomPersona: (p: Persona) => void
   removeCustomPersona: (id: string) => void
+  restorePersonaSnapshot: (at: number) => void
+  personaSnapshots: PersonaSnapshotItem[]
   todayMin: number
+  /** 今日摸鱼/切出被抓次数（按自然日统计） */
+  todayAwayCount: number
+  /** 连续专注天数（今天已学计入，今天未学不打断） */
+  streak: number
   // 学习模式
   /** 本轮拿走断的累计次数（深度模式） */
   failCount: number
@@ -80,6 +94,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [customPersonas, setCustomPersonas] = useState<Persona[]>([])
   const [tasks, setTasks] = useState<Task[]>([])
   const [sessions, setSessions] = useState<Session[]>([])
+  const [awayStats, setAwayStats] = useState<{ date: string; count: number }>({ date: '', count: 0 })
+  const [personaSnapshots, setPersonaSnapshots] = useState<PersonaSnapshotItem[]>([])
 
   const [phase, setPhase] = useState<Phase>('idle')
   const [running, setRunning] = useState(false)
@@ -113,6 +129,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (saved.customPersonas) setCustomPersonas(saved.customPersonas)
           if (saved.tasks) setTasks(saved.tasks)
           if (saved.sessions) setSessions(saved.sessions)
+          if (saved.awayStats) setAwayStats(saved.awayStats)
+          if (Array.isArray(saved.personaSnapshots)) setPersonaSnapshots(saved.personaSnapshots)
         }
       } catch (e) {
         console.warn('读取存档失败', e)
@@ -126,9 +144,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!loaded) return
     AsyncStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ settings, customPersonas, tasks, sessions })
+      JSON.stringify({ settings, customPersonas, tasks, sessions, awayStats, personaSnapshots })
     ).catch(() => {})
-  }, [loaded, settings, customPersonas, tasks, sessions])
+  }, [loaded, settings, customPersonas, tasks, sessions, awayStats, personaSnapshots])
 
   const allPersonas = useMemo(() => [...PERSONAS, ...customPersonas], [customPersonas])
   const persona = useMemo(
@@ -241,6 +259,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  const bumpAwayCount = (n: number) => {
+    if (n <= 0) return
+    const td = todayStr()
+    setAwayStats((prev) => ({ date: td, count: (prev.date === td ? prev.count : 0) + n }))
+  }
+
   /** 回到 App 时补账。实时拦截在原生侧已经做完了，这里只负责记录与交代 */
   const onReturn = async (awayMs: number) => {
     if (!latest.current.running) return
@@ -249,6 +273,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     if (s.studyMode === 'light') {
       if (awayMs >= 3000) {
+        bumpAwayCount(1)
         setLastAway({ ms: awayMs, label: '' })
         setQuote(pickLine(latest.current.persona, 'idle', { away: fmtAway(awayMs) }))
       }
@@ -265,6 +290,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     const events = await pollEvents()
     if (events.length === 0) return
+    bumpAwayCount(events.length)
 
     const fatal = events.filter((e) => e.fatal)
     const normal = events.filter((e) => !e.fatal)
@@ -384,6 +410,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       .reduce((acc, s) => acc + s.minutes, 0)
   }, [sessions])
 
+  const todayAwayCount = awayStats.date === todayStr() ? awayStats.count : 0
+
+  const streak = useMemo(() => {
+    const now = new Date()
+    let n = 0
+    for (let i = 0; i < 365; i++) {
+      const d = new Date(now)
+      d.setDate(d.getDate() - i)
+      const key = todayStr(d)
+      const min = sessions.filter((s) => todayStr(new Date(s.endAt)) === key).reduce((a, s) => a + s.minutes, 0)
+      if (min > 0) n++
+      else if (i === 0) continue
+      else break
+    }
+    return n
+  }, [sessions])
+
   const start = (taskId?: string) => {
     activeTaskId.current = taskId
     nudgeCount.current = 0
@@ -475,7 +518,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     updateSettings({ personaId: id })
   }
 
+  const pushSnapshot = (snap: PersonaSnapshotItem) =>
+    setPersonaSnapshots((prev) => [snap, ...prev.filter((x) => x.at !== snap.at)].slice(0, 10))
+
   const saveCustomPersona = (p: Persona) => {
+    const existing = customPersonas.find((x) => x.id === p.id)
+    if (existing) pushSnapshot({ at: Date.now(), reason: 'overwrite', persona: existing })
     setCustomPersonas((prev) => {
       const idx = prev.findIndex((x) => x.id === p.id)
       if (idx >= 0) {
@@ -489,8 +537,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }
 
   const removeCustomPersona = (id: string) => {
+    const target = customPersonas.find((p) => p.id === id)
+    if (target) pushSnapshot({ at: Date.now(), reason: 'delete', persona: target })
     setCustomPersonas((prev) => prev.filter((p) => p.id !== id))
     if (settings.personaId === id) updateSettings({ personaId: PERSONAS[0].id })
+  }
+
+  const restorePersonaSnapshot = (at: number) => {
+    const snap = personaSnapshots.find((s) => s.at === at)
+    if (!snap) return
+    setPersonaSnapshots((prev) => prev.filter((s) => s.at !== at))
+    const restored: Persona = JSON.parse(JSON.stringify(snap.persona))
+    restored.custom = true
+    // id 冲突时换新 id，恢复成一张独立卡，绝不覆盖当前正在用的人设
+    if (allPersonas.some((p) => p.id === restored.id)) {
+      restored.id = `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+    }
+    setCustomPersonas((prev) => [...prev, restored])
+    updateSettings({ personaId: restored.id })
   }
 
   const store: Store = {
@@ -499,7 +563,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     start, pause, skip, reset,
     addTask, toggleTask, removeTask,
     updateSettings, addMemories, selectPersona, saveCustomPersona, removeCustomPersona,
-    todayMin,
+    restorePersonaSnapshot, personaSnapshots,
+    todayMin, todayAwayCount, streak,
     failCount, lastAway, clearAway, perm, refreshPerm, watchAlive,
   }
 

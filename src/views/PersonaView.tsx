@@ -1,8 +1,9 @@
 import React, { useState } from 'react'
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, Modal, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native'
 import { useStore } from '../store'
 import { PERSONAS } from '../data/personas'
 import type { Persona } from '../core/types'
+import { normalizeImportedPersona, serializePersonaFile } from '../core/personaTransfer'
 import { C, S } from '../theme'
 import { Btn } from '../components/Btn'
 import { Avatar } from '../components/Avatar'
@@ -13,7 +14,37 @@ const COLORS = ['#ff6b8b', '#8b7cff', '#5ec8b8', '#f08a3c', '#ffb03a', '#4f6ef7'
 export default function PersonaView() {
   const st = useStore()
   const [creating, setCreating] = useState(false)
+  const [exportTarget, setExportTarget] = useState<Persona | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importErr, setImportErr] = useState('')
   const all = [...PERSONAS, ...st.customPersonas]
+
+  const doImport = () => {
+    setImportErr('')
+    let raw: any
+    try {
+      raw = JSON.parse(importText.trim())
+    } catch {
+      setImportErr('不是合法的 JSON：请把导出的整段文字原样粘贴进来（包含开头的 { 和结尾的 }）。')
+      return
+    }
+    const p = normalizeImportedPersona(raw, `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`)
+    if (!p) {
+      setImportErr('没识别出人设：JSON 里至少要有非空的 name 字段。')
+      return
+    }
+    st.saveCustomPersona(p)
+    setImportOpen(false)
+    setImportText('')
+    Alert.alert('导入成功', `已导入「${p.name}」并设为当前督学（作为新自建角色加入，未覆盖任何人设）。`)
+  }
+
+  const fmtSnapTime = (ms: number) => {
+    const d = new Date(ms)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getMonth() + 1}-${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  }
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 110 }}>
@@ -58,19 +89,144 @@ export default function PersonaView() {
                 {current ? '使用中' : '使用 ›'}
               </Text>
             </Pressable>
-            {p.custom && (
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 18, marginTop: 10 }}>
               <Text
-                onPress={() => st.removeCustomPersona(p.id)}
-                style={{ alignSelf: 'flex-end', fontSize: 12, color: C.danger, marginTop: 10 }}
+                onPress={() => setExportTarget(p)}
+                style={{ fontSize: 12, color: C.accent, paddingHorizontal: 4 }}
               >
-                删除这个角色
+                导出这张卡
               </Text>
-            )}
+              {p.custom && (
+                <Text
+                  onPress={() => st.removeCustomPersona(p.id)}
+                  style={{ fontSize: 12, color: C.danger, paddingHorizontal: 4 }}
+                >
+                  删除这个角色
+                </Text>
+              )}
+            </View>
           </View>
         )
       })}
 
       <MemoryCard />
+
+      {/* 人设导入导出 + 历史快照恢复 */}
+      <View style={S.card}>
+        <Text style={S.ctitle}>人设备份与分享</Text>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            <Btn label="导出当前人设" onPress={() => setExportTarget(st.persona)} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Btn label="粘贴 JSON 导入" onPress={() => { setImportErr(''); setImportOpen(true) }} />
+          </View>
+        </View>
+        <Text style={[S.hint, { marginTop: 8 }]}>
+          导出后可调起系统分享发给自己；导出的 JSON 也能在 Windows 桌面版的「人设 → 导入朋友的人设」里直接导入。导入永远生成新角色，不会覆盖你现有的卡。
+        </Text>
+
+        <View style={{ marginTop: 14, borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12 }}>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: C.text, marginBottom: 6 }}>
+            历史快照（最近 10 次覆盖/删除自动备份）
+          </Text>
+          {st.personaSnapshots.length === 0 ? (
+            <Text style={S.hint}>还没有快照。在电脑或手机上覆盖保存、删除自建角色时会自动留底。</Text>
+          ) : (
+            st.personaSnapshots.map((s) => (
+              <View key={s.at} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 6, gap: 8 }}>
+                <Text style={{ flex: 1, fontSize: 13, color: C.text }} numberOfLines={1}>
+                  {s.persona.name}
+                  <Text style={{ fontSize: 12, color: C.sub }}>
+                    {'  '}· {fmtSnapTime(s.at)} · {s.reason === 'delete' ? '删除前' : '覆盖前'}
+                  </Text>
+                </Text>
+                <Btn
+                  label="恢复"
+                  onPress={() =>
+                    Alert.alert('恢复这张人设快照？', `会把「${s.persona.name}」恢复为一个新的自建角色，不影响当前其他人设。`, [
+                      { text: '取消', style: 'cancel' },
+                      { text: '恢复', onPress: () => st.restorePersonaSnapshot(s.at) },
+                    ])
+                  }
+                />
+              </View>
+            ))
+          )}
+        </View>
+      </View>
+
+      {/* 导出弹窗：展示完整 JSON + 系统分享 */}
+      <Modal visible={!!exportTarget} transparent animationType="fade" onRequestClose={() => setExportTarget(null)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 20 }}>
+          <View style={[S.card, { marginBottom: 0 }]}>
+            <Text style={S.ctitle}>导出「{exportTarget?.name}」</Text>
+            <Text style={[S.hint, { marginBottom: 8 }]}>
+              点「系统分享」可发到微信/QQ/文件传输助手；电脑端把内容保存为 .json 文件即可导入。
+            </Text>
+            <TextInput
+              multiline
+              editable={false}
+              value={exportTarget ? serializePersonaFile(exportTarget) : ''}
+              style={{
+                height: 200, backgroundColor: C.bg, borderRadius: 12, padding: 10,
+                fontSize: 12, color: C.text, textAlignVertical: 'top', borderWidth: 1, borderColor: C.line,
+              }}
+            />
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <View style={{ flex: 1 }}>
+                <Btn label="关闭" onPress={() => setExportTarget(null)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Btn
+                  primary
+                  label="系统分享"
+                  onPress={async () => {
+                    if (!exportTarget) return
+                    try {
+                      await Share.share({
+                        title: `督学人设-${exportTarget.name}`,
+                        message: serializePersonaFile(exportTarget),
+                      })
+                    } catch {
+                      Alert.alert('分享未完成', '当前应用不支持调起系统分享，可长按文本框复制内容。')
+                    }
+                  }}
+                />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 导入弹窗：粘贴 JSON 导入 */}
+      <Modal visible={importOpen} transparent animationType="fade" onRequestClose={() => setImportOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.35)', justifyContent: 'center', padding: 20 }}>
+          <View style={[S.card, { marginBottom: 0 }]}>
+            <Text style={S.ctitle}>导入人设卡</Text>
+            <TextInput
+              multiline
+              value={importText}
+              onChangeText={setImportText}
+              placeholder="把导出的 JSON 整段粘贴到这里（包含开头的 { 和结尾的 }）"
+              placeholderTextColor={C.sub}
+              style={{
+                height: 170, backgroundColor: C.bg, borderRadius: 12, padding: 10,
+                fontSize: 12, color: C.text, textAlignVertical: 'top', borderWidth: 1, borderColor: C.line,
+              }}
+            />
+            {!!importErr && <Text style={{ fontSize: 12, color: C.danger, marginTop: 8 }}>{importErr}</Text>}
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <View style={{ flex: 1 }}>
+                <Btn label="取消" onPress={() => setImportOpen(false)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Btn primary label="导入" onPress={doImport} />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={creating} animationType="slide" transparent={false}>
         <Creator onClose={() => setCreating(false)} />
