@@ -59,7 +59,7 @@ function strictnessTone(s: number): string {
  * 3. 分清「真累」和「在躲」，避免所有状态都硬推或一味纵容。
  * 4. 用户认真问题目/知识时，用角色的语气把内容讲明白——入戏不等于装傻拒答。
  */
-export function buildSystemPrompt(persona: Persona, userName = ''): string {
+export function buildSystemPrompt(persona: Persona, userName = '', memories?: string[]): string {
   const today = new Date()
   const dateStr = `${today.getFullYear()} 年 ${today.getMonth() + 1} 月 ${today.getDate()} 日（星期${'日一二三四五六'[today.getDay()]}）`
   const timeStr = `${String(today.getHours()).padStart(2, '0')}:${String(today.getMinutes()).padStart(2, '0')}`
@@ -106,6 +106,16 @@ export function buildSystemPrompt(persona: Persona, userName = ''): string {
     `- 今天是 ${dateStr}，现在时间是 ${timeStr}；说「今天／明天／这周」都按这个日期算。`,
   ]
 
+  const memList = (Array.isArray(memories) ? memories : []).map((m) => String(m || '').trim()).filter(Boolean).slice(0, 30)
+  const memorySection = memList.length
+    ? [
+        '',
+        '【你记得的关于他的事】',
+        ...memList.map((m) => `- ${m}`),
+        '这是他亲口告诉过你的长期信息。自然地记在心里：跟眼前话题相关时顺手带一句最显亲近，不相关时别硬提、别逐条背诵。',
+      ]
+    : []
+
   return [
     '【你是谁】',
     ...identity,
@@ -118,12 +128,89 @@ export function buildSystemPrompt(persona: Persona, userName = ''): string {
     '',
     '【边界与信息】',
     ...bounds,
+    ...memorySection,
     samples ? ['', '【参考对话 · 感受语气，不要照抄内容】', samples] : '',
   ]
     .filter((x) => !(Array.isArray(x) && x.length === 0))
     .map((x) => (Array.isArray(x) ? x.join('\n') : x))
     .filter(Boolean)
     .join('\n')
+}
+
+// ── 长期记忆卡：跨角色共享的「关于他的事」（两端纯函数保持逐字一致）────────────
+
+export const MAX_MEMORIES = 30
+
+/** 清洗单条记忆：去序号/引号/「用户：」前缀，压成一行，限制在 2~40 字 */
+export function cleanMemoryText(raw: string): string {
+  const stripQ = (x: string) => x.replace(/^["“「『\s]+|["”」』\s]+$/g, '')
+  let s = stripQ(String(raw || '').split(/\r?\n/)[0])
+  s = s.replace(/^\s*(?:[-*•]|\d+[.、)）])\s*/, '')
+  s = stripQ(s)
+  s = s
+    .replace(/^\s*(?:用户|他|她)\s*(?:说过|提到|表示)?\s*[：:]\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (s.length > 40) s = s.slice(0, 40).replace(/[，,、；;：:]$/, '').trim()
+  return s.length >= 2 ? s : ''
+}
+
+/** 合并记忆并去重：忽略空白差异；超出上限时挤掉最早记的，保住新记忆 */
+export function mergeMemories(existing: string[] | undefined, incoming: string[] | undefined, max = MAX_MEMORIES): string[] {
+  const out: string[] = []
+  const push = (raw: string) => {
+    const t = cleanMemoryText(raw)
+    if (!t) return
+    const key = t.replace(/\s+/g, '')
+    if (out.some((o) => o.replace(/\s+/g, '') === key)) return
+    out.push(t)
+  }
+  ;(Array.isArray(existing) ? existing : []).forEach(push)
+  ;(Array.isArray(incoming) ? incoming : []).forEach(push)
+  return out.slice(-Math.max(1, max))
+}
+
+export function buildMemoryExtractPrompt(userText: string, replyText: string, existing: string[] = []): { system: string; user: string } {
+  const system = [
+    '你在帮一位督学角色整理「关于用户的长期记忆」。只从对话里提取值得长期记住的事实。',
+    '值得记：称呼偏好、年级/专业、长期课表规律、考试/截止日期、身体或作息约束、明确的长期目标与雷区（如「周三满课」「下周五考高数」「别早上提背单词」）。',
+    '不要记：一次性情绪（今天好累）、日常寒暄、普通学习打卡、角色自己的台词、一次性任务安排（如「今晚背 50 个单词」）、已在已知列表里的内容。',
+    '每条写成一句短陈述（8~28 字，主语用「他」，如「他周三全天有课」），不要编造对话里没说的事。',
+    '只输出 JSON：{"memories":["……"]}；没有值得记的新事实就输出 {"memories":[]}，不要代码块、不要解释。',
+  ].join('\n')
+  const known = (Array.isArray(existing) ? existing : []).filter(Boolean)
+  const user = [
+    known.length ? `已知记忆（不要重复）：\n${known.map((m) => `- ${m}`).join('\n')}` : '已知记忆：暂无',
+    `\n他刚说：「${String(userText || '').slice(0, 500)}」`,
+    `\n你（督学）刚回：「${String(replyText || '').slice(0, 400)}」`,
+  ].join('\n')
+  return { system, user }
+}
+
+/** 解析模型提炼出的记忆 JSON，返回「新增的条目」（不含已存在的），由调用方 mergeMemories 合并 */
+export function parseMemoryList(raw: string, existing: string[] = []): string[] {
+  const text = String(raw || '').replace(/```[a-zA-Z]*\n?/g, '').replace(/```/g, '')
+  const s = text.indexOf('{')
+  const e = text.lastIndexOf('}')
+  let arr: any[] = []
+  try {
+    const data = JSON.parse(s >= 0 && e > s ? text.slice(s, e + 1) : text)
+    if (Array.isArray(data)) arr = data
+    else if (Array.isArray(data?.memories)) arr = data.memories
+  } catch {
+    return []
+  }
+  const base = mergeMemories(existing, [])
+  const added: string[] = []
+  for (const item of arr.slice(0, 8)) {
+    const t = cleanMemoryText(String(item ?? ''))
+    if (!t) continue
+    const key = t.replace(/\s+/g, '')
+    if (base.some((o) => o.replace(/\s+/g, '') === key)) continue
+    if (added.some((o) => o.replace(/\s+/g, '') === key)) continue
+    added.push(t)
+  }
+  return added
 }
 
 export function buildContextMessage(tasks: Task[], todayMin: number, goalMin: number): string {
@@ -328,6 +415,28 @@ async function callChat(
   }
 }
 
+/**
+ * 从刚完成的一轮对话里提炼长期记忆（调用方需先确认 memoryAuto 开关打开）。
+ * 返回「新增的条目」；失败、超时、模型输出非预期格式都安静返回 []，绝不影响聊天本身。
+ */
+export async function extractMemories(settings: Settings, userText: string, replyText: string, existing: string[] = []): Promise<string[]> {
+  if (!String(userText || '').trim() || !String(replyText || '').trim()) return []
+  try {
+    const { system, user } = buildMemoryExtractPrompt(userText, replyText, existing)
+    const raw = await callChat(
+      settings,
+      [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      { temperature: 0.2, maxTokens: 900, timeout: 25000 },
+    )
+    return parseMemoryList(raw, existing)
+  } catch {
+    return []
+  }
+}
+
 export async function chatWithAgent(
   settings: Settings,
   persona: Persona,
@@ -336,7 +445,7 @@ export async function chatWithAgent(
   todayMin: number,
 ): Promise<string> {
   const messages = [
-    { role: 'system', content: buildSystemPrompt(persona) },
+    { role: 'system', content: buildSystemPrompt(persona, '', settings.memories) },
     { role: 'system', content: buildContextMessage(tasks, todayMin, settings.dailyGoalMin) },
     // 只带最近 12 条对话，控制 token 消耗
     ...history.slice(-12).map((m) => ({ role: m.role, content: m.content })),

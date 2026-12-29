@@ -6,6 +6,7 @@ import type { Persona } from '../core/types'
 import { C, S } from '../theme'
 import { Btn } from '../components/Btn'
 import { Avatar } from '../components/Avatar'
+import MemoryCard from '../components/MemoryCard'
 
 const COLORS = ['#ff6b8b', '#8b7cff', '#5ec8b8', '#f08a3c', '#ffb03a', '#4f6ef7']
 
@@ -68,6 +69,8 @@ export default function PersonaView() {
           </View>
         )
       })}
+
+      <MemoryCard />
 
       <Modal visible={creating} animationType="slide" transparent={false}>
         <Creator onClose={() => setCreating(false)} />

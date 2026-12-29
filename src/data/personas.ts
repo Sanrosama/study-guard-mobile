@@ -359,4 +359,6 @@ export const DEFAULT_SETTINGS = {
   aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
   aiKey: '',
   aiModel: 'glm-4-flash',
+  memories: [] as string[],
+  memoryAuto: false,
 }

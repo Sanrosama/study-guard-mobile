@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { Persona, Scene, Session, Settings, Task } from './core/types'
 import { DEFAULT_SETTINGS, PERSONAS } from './data/personas'
 import { pickLine } from './core/quotes'
+import { mergeMemories } from './core/agent'
 import { fmtAway } from './core/format'
 import {
   checkPermissions,
@@ -49,6 +50,7 @@ interface Store extends PersistState {
   toggleTask: (id: string) => void
   removeTask: (id: string) => void
   updateSettings: (patch: Partial<Settings>) => void
+  addMemories: (items: string[]) => void
   selectPersona: (id: string) => void
   saveCustomPersona: (p: Persona) => void
   removeCustomPersona: (id: string) => void
@@ -465,6 +467,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const updateSettings = (patch: Partial<Settings>) =>
     setSettings((prev) => ({ ...prev, ...patch }))
 
+  // 函数式合并：自动提炼在后台回来时，即使中间手动加过记忆也不会被旧快照覆盖
+  const addMemories = (items: string[]) =>
+    setSettings((prev) => ({ ...prev, memories: mergeMemories(prev.memories, items) }))
+
   const selectPersona = (id: string) => {
     updateSettings({ personaId: id })
   }
@@ -492,7 +498,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     persona, phase, running, remainingMs, round, quote,
     start, pause, skip, reset,
     addTask, toggleTask, removeTask,
-    updateSettings, selectPersona, saveCustomPersona, removeCustomPersona,
+    updateSettings, addMemories, selectPersona, saveCustomPersona, removeCustomPersona,
     todayMin,
     failCount, lastAway, clearAway, perm, refreshPerm, watchAlive,
   }

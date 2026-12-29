@@ -112,6 +112,10 @@ export interface Settings {
   aiBaseUrl: string
   aiKey: string
   aiModel: string
+  /** 长期记忆卡：她记住的关于你的事（跨角色共享，拼进聊天 system prompt） */
+  memories?: string[]
+  /** 是否自动从每轮聊天里提炼新的长期记忆（默认关） */
+  memoryAuto?: boolean
 }
 
 export interface Stats {

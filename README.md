@@ -54,7 +54,8 @@ scripts/                开发辅助脚本（本地模拟 AI 服务、打包辅�
 ```bash
 npm install
 npm run typecheck    # TypeScript 类型检查
-npm run test:agent   # AI prompt 与计划抽取的本地测试（自动启动 mock 服务，不需要真实密钥）
+npm run test:agent   # AI prompt、计划抽取与本地台词抽取的测试（自动启动 mock 服务，不需要真实密钥）
+npm run test:parity  # 与同级目录 study-guard 做提示词/记忆纯函数逐字一致性自检（需两端在同一父目录）
 ```
 
 方式一：打独立 Release APK（不依赖电脑上的开发服务器，日常自用推荐）

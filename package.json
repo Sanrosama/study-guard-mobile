@@ -18,7 +18,8 @@
     "android": "node scripts/build-android.mjs installDebug",
     "build:apk": "node scripts/build-android.mjs assembleRelease",
     "ios": "expo run:ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "test:parity": "node ../study-guard/scripts/test-prompt-parity.mjs"
   },
   "private": true,
   "devDependencies": {

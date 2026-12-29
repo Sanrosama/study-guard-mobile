@@ -12,6 +12,7 @@ import {
 import { useStore } from '../store'
 import {
   chatWithAgent,
+  extractMemories,
   parsePlan,
   structurePlan,
   type ChatMsg,
@@ -89,6 +90,12 @@ export default function ChatView({ onOpenAiSettings }: { onOpenAiSettings?: () =
         content: display || '（计划已生成）',
         plan: plan.length ? plan : undefined,
       })
+      // 长期记忆「自动记」默认关闭；开启后后台异步提炼新增条目，失败静默忽略
+      if (st.settings.memoryAuto) {
+        void extractMemories(st.settings, text, display || reply, st.settings.memories || [])
+          .then((added) => { if (added.length) st.addMemories(added) })
+          .catch(() => {})
+      }
     } catch (e: any) {
       const raw = String(e?.message || e)
       const hint =
