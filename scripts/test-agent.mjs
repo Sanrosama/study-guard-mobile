@@ -189,6 +189,11 @@ const quotes = require(path.join(outDir, 'quotes.js'))
   check('口头禅硬拼概率收敛到 8% 以下', plainLine === '今天也交给我吧', plainLine)
 }
 
+const { formatBytes } = require(path.join(outDir, 'format.js'))
+check('formatBytes：0 / 负值 / 非法值显示 0 B', formatBytes(0) === '0 B' && formatBytes(-5) === '0 B' && formatBytes(NaN) === '0 B')
+check('formatBytes：B 与 KB 边界', formatBytes(512) === '512 B' && formatBytes(1024) === '1 KB' && formatBytes(1536) === '1.5 KB')
+check('formatBytes：MB 与 GB 边界', formatBytes(3.5 * 1024 * 1024) === '3.5 MB' && formatBytes(32 * 1024 * 1024) === '32 MB' && formatBytes(1024 ** 3) === '1 GB')
+
 await new Promise((r) => setTimeout(r, 300))
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)

@@ -11,6 +11,7 @@
 - **AI 督学**：可配置兼容 Chat Completions 的接口与模型，未配置时给出引导；密钥只保存在本机。
 - **长期记忆与主动关心**：人设页可维护「她记住的事」（可选自动提炼）；聊天上下文自动附带今日专注、今日摸鱼次数与连续打卡天数；每天首次打开聊天发一条角色口吻的开局问候（按天去重）；最近 50 条聊天记录保存在本机重启不丢。
 - **人设导入导出与历史快照**：人设卡支持导出 JSON（系统分享）与粘贴 JSON 导入（自动清洗校验、强制新建不覆盖原卡，格式与桌面版通用）；自建人设覆盖保存或删除前自动保留最近 10 份快照，可在人设页一键恢复。
+- **一键清除缓存**：「我的 → 清除缓存」实时显示缓存大小并弹窗确认，仅清理 `cacheDir` / `externalCacheDir` 临时文件与图片内存缓存，绝不触碰 AsyncStorage 数据库（任务、人设、设置、聊天记录与记忆均保留）。
 - **任务清单**：添加、勾选、删除任务，可带预计时长，选定后开始专注。
 - **统计**：今日专注时长、专注轮次与历史记录。
 - **三档守护**（需开启「锁屏与守护」总开关）：
@@ -36,7 +37,8 @@ App.tsx                 入口与五个页签壳（专注 / 督学 / 任务 / �
 src/store.tsx           全局状态：计时、任务、统计、存档、守护编排
 src/views/              五个页面、锁屏遮罩；设置子页在 src/views/settings/
 src/components/         通用按钮、头像、角色帧动画、Tab 图标、页头等
-src/focusGuard.ts       JS 侧原生桥与降级
+src/focusGuard.ts       学习模式守护 JS 侧原生桥与降级
+src/cacheCleaner.ts     缓存统计与清理 JS 侧原生桥与降级
 src/core/               类型、台词、AI 请求、格式化、素材包规则
 src/data/               内置人设与默认设置
 assets/                 图标与头像
@@ -66,6 +68,8 @@ npm run test:parity  # 与同级目录 study-guard 做提示词/记忆纯函数�
 npm run build:apk
 # 产物在 android/app/build/outputs/apk/release/，用 adb install -r 安装即可
 ```
+
+> **Windows 长路径注意**：若项目放在层级很深的长路径下（如 `...\2026-09-28-21-21-55\study-guard-mobile`），CMake 编译 `react-native-safe-area-context` 时可能报 `Filename longer than 260 characters`（ninja 按字节计算绝对路径，默认 260 上限）。此时把工程（含真实复制的 `node_modules`，排除 `.cxx`、`build` 缓存）拷到短路径（如 `D:\sg-build`）再执行 `npm run build:apk` 即可正常出包。
 
 方式二：连接模拟器 / 真机调试 JS（Debug 包运行时要连着 Metro）
 

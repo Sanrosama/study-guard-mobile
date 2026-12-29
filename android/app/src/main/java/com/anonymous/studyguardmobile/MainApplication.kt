@@ -15,6 +15,7 @@ import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ExpoReactHostFactory
 
 import com.anonymous.studyguardmobile.focus.FocusGuardPackage
+import com.anonymous.studyguardmobile.cache.CacheCleanerPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -25,6 +26,8 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           // 学习模式的原生守护模块：前台服务 + 悬浮窗遮罩，无法 autolink，手动挂上
           add(FocusGuardPackage())
+          // 缓存统计与清理模块（只清 cache 目录，不动存档数据库）
+          add(CacheCleanerPackage())
         }
     )
   }

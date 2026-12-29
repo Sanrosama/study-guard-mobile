@@ -6,7 +6,7 @@
 
 - Expo 58 / React Native 0.88 新架构 / React 19 / TypeScript strict；入口 `App.tsx`，业务源码集中在 `src/`（全局状态在 `src/store.tsx`，纯逻辑在 `src/core/`），只有 `App.tsx`、`index.js` 留在根目录。
 - 导航是手写的 5 页签（专注 / 督学 / 任务 / 统计 / 我的），**不是 expo-router**，页面在 `src/views/`，常驻挂载用 `display` 切换。
-- `android/` 已纳入版本管理，并且含**手写 Kotlin 原生模块**（`app/src/main/java/com/anonymous/studyguardmobile/focus/`：前台服务、使用情况检测、悬浮窗遮罩、React Native 桥）。不要删除或整体重新生成 `android/`；**禁止运行 `expo prebuild --clean` 或 `expo run:android`**（会触发 prebuild 模板同步），统一走 `npm run android`（Gradle `installDebug`）或 `npm run build:apk`（Gradle `assembleRelease`）。
+- `android/` 已纳入版本管理，并且含**手写 Kotlin 原生模块**（`app/src/main/java/com/anonymous/studyguardmobile/focus/`：前台服务、使用情况检测、悬浮窗遮罩、React Native 桥；另有 `.../cache/`：缓存统计与清理模块，只清 `cacheDir`/`externalCacheDir`，严禁删除数据库目录）。不要删除或整体重新生成 `android/`；**禁止运行 `expo prebuild --clean` 或 `expo run:android`**（会触发 prebuild 模板同步），统一走 `npm run android`（Gradle `installDebug`）或 `npm run build:apk`（Gradle `assembleRelease`）。
 - 本地存档：AsyncStorage，key 为 `study-guard-mobile-v1`；原生事件与运行标记在 SharedPreferences `focus_guard`。
 
 ## 命令

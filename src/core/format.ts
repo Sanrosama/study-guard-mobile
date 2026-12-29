@@ -6,3 +6,15 @@ export function fmtAway(ms: number): string {
   const s = total % 60
   return s > 0 ? `${m} 分 ${s} 秒` : `${m} 分钟`
 }
+
+/** 字节数转「0 B / 2 KB / 3.5 MB / 1.2 GB」，整数不带多余的 .0 */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const trim = (v: string) => v.replace(/\.0$/, '')
+  const kb = bytes / 1024
+  if (kb < 1024) return `${trim(kb < 10 ? kb.toFixed(1) : String(Math.round(kb)))} KB`
+  const mb = kb / 1024
+  if (mb < 1024) return `${trim(mb < 10 ? mb.toFixed(1) : String(Math.round(mb)))} MB`
+  return `${trim((mb / 1024).toFixed(1))} GB`
+}

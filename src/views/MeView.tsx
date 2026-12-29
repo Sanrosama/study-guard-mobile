@@ -1,9 +1,11 @@
-import React, { useEffect } from 'react'
-import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import React, { useEffect, useState } from 'react'
+import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native'
 import { useStore } from '../store'
 import PageHeader from '../components/PageHeader'
 import { Avatar } from '../components/Avatar'
 import { C, S } from '../theme'
+import { formatBytes } from '../core/format'
+import { clearAppCache, getCacheInfo, isCacheCleanerSupported, type CacheInfo } from '../cacheCleaner'
 import PersonaView from './PersonaView'
 import { AboutSettings, AiSettings, StudyModeSettings, TimerSettings } from './settings'
 
@@ -21,6 +23,72 @@ export default function MeView({ sub, setSub }: { sub: MeSub; setSub: (s: MeSub)
   const s = st.settings
   const aiReady = s.aiEnabled && s.aiKey.trim().length > 0
   const needPerm = s.studyMode !== 'light' && !(st.perm.usage && st.perm.overlay)
+
+  const [cacheInfo, setCacheInfo] = useState<CacheInfo | null>(null)
+  const [cacheFailed, setCacheFailed] = useState(false)
+  const [clearing, setClearing] = useState(false)
+
+  // 进入或从二级页退回「我的」首页时重新算一次缓存大小
+  useEffect(() => {
+    if (sub || !isCacheCleanerSupported) return
+    let alive = true
+    getCacheInfo().then((info) => {
+      if (!alive) return
+      setCacheInfo(info)
+      setCacheFailed(!info)
+    })
+    return () => {
+      alive = false
+    }
+  }, [sub])
+
+  const cacheLabel = !isCacheCleanerSupported || cacheFailed
+    ? '旧版不支持'
+    : clearing
+      ? '清理中…'
+      : cacheInfo
+        ? formatBytes(cacheInfo.cacheBytes)
+        : '计算中…'
+
+  const runClearCache = async () => {
+    setClearing(true)
+    const r = await clearAppCache()
+    setClearing(false)
+    if (!r) {
+      Alert.alert('清理失败', '清理过程中出错，请稍后重试。')
+      return
+    }
+    setCacheInfo((prev) => ({ cacheBytes: r.cacheBytes, dataBytes: prev?.dataBytes ?? 0 }))
+    ToastAndroid.show(
+      r.freedBytes > 0 ? `已清理 ${formatBytes(r.freedBytes)}` : '没有可释放的新缓存',
+      ToastAndroid.SHORT
+    )
+  }
+
+  const onPressClearCache = () => {
+    if (!isCacheCleanerSupported) {
+      Alert.alert('清除缓存', '当前安装包未包含缓存清理模块，安装最新打包的版本后即可使用。')
+      return
+    }
+    if (clearing) return
+    if (cacheInfo && cacheInfo.cacheBytes === 0) {
+      ToastAndroid.show('当前没有可清理的缓存', ToastAndroid.SHORT)
+      return
+    }
+    const sizeText = cacheInfo ? formatBytes(cacheInfo.cacheBytes) : '—'
+    const dataText =
+      cacheInfo && cacheInfo.dataBytes > 0
+        ? `\n存档数据（任务/人设/设置/聊天记录）当前约 ${formatBytes(cacheInfo.dataBytes)}，不会被清理。`
+        : ''
+    Alert.alert(
+      '清除缓存',
+      `当前临时缓存约 ${sizeText}，主要是网络请求、图片加载等产生的临时文件。\n\n清理不会影响任务、人设、设置、长期记忆和聊天记录。${dataText}`,
+      [
+        { text: '取消', style: 'cancel' },
+        { text: '清除', style: 'destructive', onPress: () => { void runClearCache() } },
+      ]
+    )
+  }
 
   // Android 返回键：在二级页里先退回「我的」首页，而不是直接退出应用
   useEffect(() => {
@@ -92,8 +160,12 @@ export default function MeView({ sub, setSub }: { sub: MeSub; setSub: (s: MeSub)
 
         <SectionTitle>其他</SectionTitle>
         <Group>
+          <Row title="清除缓存" value={cacheLabel} onPress={onPressClearCache} />
           <Row title="关于督学" value="v0.3" onPress={() => setSub('about')} last />
         </Group>
+        <Text style={[S.hint, { marginTop: 6, marginLeft: 4 }]}>
+          只清临时缓存，不删任务、人设和聊天记录
+        </Text>
 
         <Text style={[S.hint, { textAlign: 'center', marginTop: 18 }]}>
           今日已专注 {st.todayMin} 分钟 · 目标 {s.dailyGoalMin} 分钟
