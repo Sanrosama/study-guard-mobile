@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react'
-import { FlatList, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import { Alert, FlatList, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from '../../store'
 import {
   listApps,
+  openAutoStartSettings,
+  openBatterySettings,
   openOverlaySettings,
   openUsageSettings,
   type AppInfo,
@@ -36,6 +38,37 @@ export function StudyModeSettings() {
   const st = useStore()
   const s = st.settings
   const [pickerOpen, setPickerOpen] = useState(false)
+
+  useEffect(() => {
+    void st.refreshKeepAlive()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const onBatteryPress = async () => {
+    const ok = await openBatterySettings()
+    if (!ok) {
+      Alert.alert('请手动设置', '未找到系统电池优化设置页。请在手机「设置 → 电池 → 后台耗电管理」里找到督学，设为「无限制」。')
+    }
+  }
+
+  const onAutoStartPress = () => {
+    const brand = st.brandLabel ? `${st.brandLabel}手机` : '本机'
+    Alert.alert(
+      '开启自启动 / 允许后台运行',
+      `${brand}会跳到厂商的「自启动管理」或应用详情页：\n\n1. 找到「督学 Study Guard」并允许自启动 / 后台运行；\n2. 如果跳到的是应用详情页，点「电池」或「耗电管理」，把后台限制改为「不限制」。`,
+      [
+        { text: '知道了', style: 'cancel' },
+        {
+          text: '去设置',
+          onPress: () => {
+            void openAutoStartSettings().then((ok) => {
+              if (!ok) Alert.alert('未能自动跳转', '请手动去手机「设置 → 应用管理 → 督学 → 电池/自启动」开启后台权限。')
+            })
+          },
+        },
+      ]
+    )
+  }
 
   return (
     <>
@@ -110,6 +143,35 @@ export function StudyModeSettings() {
               <Text style={{ flex: 1, fontSize: 15, color: C.text }}>白名单</Text>
               <Text style={{ fontSize: 13, color: C.accent }}>{s.whitelist.length} 个应用 ›</Text>
             </Pressable>
+          </View>
+        )}
+
+        {s.studyMode !== 'light' && (
+          <View style={S.card}>
+            <Text style={S.ctitle}>防杀后台（锁机能不能一直生效的关键）</Text>
+            <Text style={[S.hint, { marginBottom: 12 }]}>
+              国产系统省电策略很激进，白名单/深度模式只靠「前台权限」还不够。把下面两项设好，专注时切出去守护服务才不会半路被系统杀掉。
+            </Text>
+            <PermRow
+              ok={st.batteryOptIgnored}
+              title="忽略电池优化"
+              desc="允许守护服务在后台持续运行"
+              onPress={() => void onBatteryPress()}
+            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={{ fontSize: 15, color: C.text }}>自启动与后台运行</Text>
+                <Text style={[S.hint, { marginTop: 2 }]}>
+                  {st.brandLabel ? `当前设备：${st.brandLabel}` : '按手机品牌的自启动入口配置'}
+                </Text>
+              </View>
+              <Text onPress={onAutoStartPress} style={{ fontSize: 13, color: C.accent, fontWeight: '600' }}>
+                去设置 ›
+              </Text>
+            </View>
+            <Text style={[S.hint, { marginTop: 4, color: C.sub }]}>
+              设置完成后，即使开始专注后切到别的应用，手机通知栏也应一直保留「正在盯着前台应用」的通知；通知没了说明守护停了。
+            </Text>
           </View>
         )}
       </ScrollView>

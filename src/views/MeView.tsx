@@ -7,10 +7,11 @@ import { C, S } from '../theme'
 import { formatBytes } from '../core/format'
 import { clearAppCache, getCacheInfo, isCacheCleanerSupported, type CacheInfo } from '../cacheCleaner'
 import PersonaView from './PersonaView'
-import { AboutSettings, AiSettings, StudyModeSettings, TimerSettings } from './settings'
+import { AboutSettings, AiSettings, DataBackupSettings, StudyModeSettings, TimerSettings } from './settings'
+import { getAppVersion } from '../focusGuard'
 
 /** 「我的」里可以进入的二级页；null = 停在「我的」首页 */
-export type MeSub = null | 'persona' | 'mode' | 'timer' | 'ai' | 'about'
+export type MeSub = null | 'persona' | 'mode' | 'timer' | 'ai' | 'about' | 'data'
 
 const MODE_LABEL: Record<string, string> = { light: '轻度', whitelist: '白名单', deep: '深度' }
 
@@ -27,6 +28,13 @@ export default function MeView({ sub, setSub }: { sub: MeSub; setSub: (s: MeSub)
   const [cacheInfo, setCacheInfo] = useState<CacheInfo | null>(null)
   const [cacheFailed, setCacheFailed] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const [verLabel, setVerLabel] = useState('v1.0.4')
+
+  useEffect(() => {
+    void getAppVersion().then((v) => {
+      if (v?.versionName) setVerLabel(`v${v.versionName}`)
+    })
+  }, [])
 
   // 进入或从二级页退回「我的」首页时重新算一次缓存大小
   useEffect(() => {
@@ -107,6 +115,7 @@ export default function MeView({ sub, setSub }: { sub: MeSub; setSub: (s: MeSub)
   if (sub === 'timer') return <Sub title="番茄钟与提醒" onBack={back}><TimerSettings /></Sub>
   if (sub === 'ai') return <Sub title="AI 督学" onBack={back}><AiSettings /></Sub>
   if (sub === 'about') return <Sub title="关于" onBack={back}><AboutSettings /></Sub>
+  if (sub === 'data') return <Sub title="备份与恢复" onBack={back}><DataBackupSettings /></Sub>
 
   return (
     <View style={{ flex: 1 }}>
@@ -161,7 +170,8 @@ export default function MeView({ sub, setSub }: { sub: MeSub; setSub: (s: MeSub)
         <SectionTitle>其他</SectionTitle>
         <Group>
           <Row title="清除缓存" value={cacheLabel} onPress={onPressClearCache} />
-          <Row title="关于督学" value="v0.3" onPress={() => setSub('about')} last />
+          <Row title="备份与恢复" value="全量数据" onPress={() => setSub('data')} />
+          <Row title="关于督学" value={verLabel} onPress={() => setSub('about')} last />
         </Group>
         <Text style={[S.hint, { marginTop: 6, marginLeft: 4 }]}>
           只清临时缓存，不删任务、人设和聊天记录

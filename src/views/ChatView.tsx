@@ -11,6 +11,7 @@ import {
 } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useStore } from '../store'
+import { onChatRestored } from '../core/chatSync'
 import {
   buildDailyGreeting,
   chatWithAgent,
@@ -78,6 +79,9 @@ export default function ChatView({ onOpenAiSettings }: { onOpenAiSettings?: () =
       setChatLoaded(true)
     })()
   }, [])
+
+  // 全量备份恢复时，立即把界面上的聊天记录切到恢复后的版本（落盘由下面的持久化 effect 负责）
+  useEffect(() => onChatRestored((items) => setMsgs(items)), [])
 
   // 聊天记录落盘：切后台或重启 App 后对话还在
   useEffect(() => {

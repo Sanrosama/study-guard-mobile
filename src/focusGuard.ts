@@ -51,6 +51,22 @@ interface FocusGuardNative {
   stop(): Promise<boolean>
   isRunning(): Promise<boolean>
   pollEvents(): Promise<AwayEvent[]>
+  getAppInfo?(): Promise<AppVersionInfo>
+  getKeepAliveStatus?(): Promise<KeepAliveStatus>
+  openBatterySettings?(): Promise<boolean>
+  openAutoStartSettings?(): Promise<boolean>
+}
+
+export interface AppVersionInfo {
+  versionName: string
+  versionCode: number
+  /** 最近一次安装/覆盖更新时间戳（毫秒） */
+  installedAt: number
+}
+
+export interface KeepAliveStatus {
+  batteryOptIgnored: boolean
+  brandLabel: string
 }
 
 const native: FocusGuardNative | undefined = (NativeModules as Record<string, unknown>)
@@ -155,4 +171,42 @@ export async function pollEvents(): Promise<AwayEvent[]> {
 /** 白名单模式下真正能不能拦住，取决于两个特殊权限 */
 export function canEnforce(perm: PermState): boolean {
   return isSupported && perm.usage && perm.overlay
+}
+
+/** 旧安装包没有 getAppInfo 时返回 null，由界面显示兜底版本文案 */
+export async function getAppVersion(): Promise<AppVersionInfo | null> {
+  if (!native?.getAppInfo) return null
+  try {
+    return await native.getAppInfo()
+  } catch {
+    return null
+  }
+}
+
+export async function getKeepAliveStatus(): Promise<KeepAliveStatus> {
+  if (!native?.getKeepAliveStatus) return { batteryOptIgnored: false, brandLabel: '' }
+  try {
+    const r = await native.getKeepAliveStatus()
+    return { batteryOptIgnored: !!r?.batteryOptIgnored, brandLabel: r?.brandLabel || '' }
+  } catch {
+    return { batteryOptIgnored: false, brandLabel: '' }
+  }
+}
+
+export async function openBatterySettings(): Promise<boolean> {
+  if (!native?.openBatterySettings) return false
+  try {
+    return await native.openBatterySettings()
+  } catch {
+    return false
+  }
+}
+
+export async function openAutoStartSettings(): Promise<boolean> {
+  if (!native?.openAutoStartSettings) return false
+  try {
+    return await native.openAutoStartSettings()
+  } catch {
+    return false
+  }
 }

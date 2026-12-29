@@ -194,6 +194,96 @@ check('formatBytes：0 / 负值 / 非法值显示 0 B', formatBytes(0) === '0 B'
 check('formatBytes：B 与 KB 边界', formatBytes(512) === '512 B' && formatBytes(1024) === '1 KB' && formatBytes(1536) === '1.5 KB')
 check('formatBytes：MB 与 GB 边界', formatBytes(3.5 * 1024 * 1024) === '3.5 MB' && formatBytes(32 * 1024 * 1024) === '32 MB' && formatBytes(1024 ** 3) === '1 GB')
 
+// ── 全量备份构建与恢复校验（core/backup.ts）──
+const bk = require(path.join(outDir, 'backup.js'))
+const defSettings = {
+  personaId: 'lin', focusMin: 25, breakMin: 5, longBreakMin: 15, longBreakEvery: 4,
+  nudgeIntervalMin: 10, dailyGoalMin: 120, lockEnabled: true, studyMode: 'deep',
+  whitelist: ['com.android.settings'], deepFailAfterSec: 15, deepFailLimit: 3,
+  aiEnabled: true, aiBaseUrl: 'https://api.deepseek.com', aiKey: 'sk-default', aiModel: 'deepseek-chat',
+  memories: ['默认记忆'], memoryAuto: false, lastDailyGreetDate: '',
+}
+const customP = {
+  id: 'custom-keep-me', name: '自建学姐', avatar: '🌙', color: '#123456', systemPrompt: '温柔但严格',
+  styleHint: '短句', catchphrase: '加油', strictness: 4, lines: { idle: ['去学习'] }, custom: true,
+}
+
+// 1. 正常构建 + 解析往返：自定义人设原 id 保留（区别于分享导入强制换 id）
+const goodJson = bk.buildFullBackup({
+  settings: { ...defSettings, focusMin: 45, aiKey: 'sk-user-secret' },
+  customPersonas: [customP],
+  tasks: [{ id: 't1', title: '写论文', done: false, createdAt: 1000, minutes: 30 }, { id: 't2', title: '完成', done: true, createdAt: 2000, doneAt: 3000 }],
+  sessions: [{ id: 's1', startAt: 1000, endAt: 1510000, minutes: 25, finished: true }],
+  awayStats: { date: '2026-12-29', count: 2 },
+  chatHistory: [
+    { id: 'm1', role: 'user', content: '我今天想学 3 小时' },
+    { id: 'sys', role: 'assistant', content: '已生成计划', notice: true },
+    { id: 'err', role: 'assistant', content: '接口超时', error: true },
+    { id: 'm2', role: 'assistant', content: '好，先列个清单' },
+  ],
+}, '1.0.4')
+const parsedGood = bk.parseFullBackup(goodJson, defSettings)
+check('全量备份：合法构建→解析往返成功', parsedGood.ok)
+if (parsedGood.ok) {
+  check('全量备份：设置、API Key 与自定义人设原 id 保留',
+    parsedGood.backup.data.settings.focusMin === 45 &&
+    parsedGood.backup.data.settings.aiKey === 'sk-user-secret' &&
+    parsedGood.backup.data.customPersonas[0]?.id === 'custom-keep-me')
+  check('全量备份：任务、记录与摸鱼统计完整恢复',
+    parsedGood.backup.data.tasks.length === 2 &&
+    parsedGood.backup.data.sessions.length === 1 &&
+    parsedGood.backup.data.awayStats.count === 2)
+  check('全量备份：聊天过滤系统提示与报错横幅，只留纯对话',
+    parsedGood.backup.chatHistory.length === 2 && parsedGood.backup.chatHistory[1].id === 'm2')
+}
+
+// 2. 脏数据清洗：数值夹紧、非法类型回退默认、未知字段与 __proto__ 丢弃
+const dirty = JSON.parse(JSON.stringify({
+  _type: 'study-guard-full-backup',
+  version: 1,
+  data: {
+    settings: {
+      focusMin: 999999, breakMin: '五分钟', studyMode: 'nuclear', lockEnabled: 'yes',
+      memories: ['有效记忆', 123, '', '另一条'], unknownEvilKey: true,
+    },
+    customPersonas: [customP, { id: '', name: '缺id' }, { name: '缺id2' }, customP],
+    tasks: [{ title: '  正常任务  ', done: '是' }, { title: '   ' }, '不是对象'],
+    sessions: [{ minutes: -5, endAt: 1 }, { minutes: 5000, endAt: 1 }, { minutes: 40, endAt: 200 }],
+  },
+}))
+Object.defineProperty(dirty.data.settings, '__proto__', { value: { polluted: true }, enumerable: true })
+const dirtyRes = bk.parseFullBackup(JSON.stringify(dirty), defSettings)
+check('全量备份：脏 JSON 清洗通过且可恢复', dirtyRes.ok)
+if (dirtyRes.ok) {
+  const s = dirtyRes.backup.data.settings
+  check('全量备份：越界 focusMin 夹紧到 600、非法类型回退默认值',
+    s.focusMin === 600 && s.breakMin === defSettings.breakMin && s.studyMode === 'deep' && s.lockEnabled === true)
+  check('全量备份：未知字段与原型链字段绝不进入 settings',
+    !Object.prototype.hasOwnProperty.call(s, 'unknownEvilKey') &&
+    !Object.prototype.hasOwnProperty.call(s, '__proto__') && !s.polluted)
+  check('全量备份：记忆卡只保留非空字符串且数量受限', s.memories.length === 2)
+  check('全量备份：重复/残缺人设去重丢弃，残缺任务与非法时长丢弃',
+    dirtyRes.backup.data.customPersonas.length === 1 &&
+    dirtyRes.backup.data.tasks.length === 1 && dirtyRes.backup.data.tasks[0].title === '正常任务' &&
+    dirtyRes.backup.data.tasks[0].done === false &&
+    dirtyRes.backup.data.sessions.length === 1)
+}
+
+// 3. 聊天只取最近 50 条且过滤 notice/error
+const manyMsgs = Array.from({ length: 80 }, (_, i) => ({ id: `m${i}`, role: 'user', content: `第${i}条` }))
+const manyRes = bk.parseFullBackup({ settings: defSettings, chatHistory: manyMsgs }, defSettings)
+check('全量备份：聊天最多恢复最近 50 条', manyRes.ok && manyRes.backup.chatHistory.length === 50 && manyRes.backup.chatHistory[0].id === 'm30')
+
+// 4. 错误输入拦截：非 JSON、数组/null、人设分享文件、未知 _type、空壳对象
+check('全量备份：非 JSON 字符串明确报错', bk.parseFullBackup('{broken json', defSettings).ok === false)
+check('全量备份：数组 / null 拒绝', !bk.parseFullBackup('[]', defSettings).ok && !bk.parseFullBackup('null', defSettings).ok)
+const personaShare = bk.parseFullBackup(JSON.stringify({ _type: 'study-guard-persona', persona: customP }), defSettings)
+check('全量备份：单个人设分享文件被拦截并提示去人设页导入',
+  !personaShare.ok && personaShare.error.includes('人设备份与分享'))
+const unknownType = bk.parseFullBackup(JSON.stringify({ _type: 'other-app-backup', data: { settings: {} } }), defSettings)
+check('全量备份：未知 _type 拦截', !unknownType.ok)
+check('全量备份：完全不含设置/任务/人设的陌生 JSON 拦截', !bk.parseFullBackup('{"hello":123}', defSettings).ok)
+
 await new Promise((r) => setTimeout(r, 300))
 
 console.log(`\n结果：${pass} 通过 / ${fail} 失败`)

@@ -6,7 +6,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
+import java.util.Locale
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -178,7 +180,142 @@ class FocusGuardModule(private val ctx: ReactApplicationContext) :
     @ReactMethod
     fun isRunning(promise: Promise) {
         val prefs = ctx.getSharedPreferences(FocusWatchService.PREFS, Context.MODE_PRIVATE)
-        promise.resolve(prefs.getBoolean(FocusWatchService.KEY_RUNNING, false))
+        val flag = prefs.getBoolean(FocusWatchService.KEY_RUNNING, false)
+        val hb = prefs.getLong(FocusWatchService.KEY_HEARTBEAT, 0L)
+        // 心跳 5 秒内更新过才算真的活着：进程被强杀时 onDestroy 可能来不及跑，布尔值会残留 true
+        val alive = flag && hb > 0L && System.currentTimeMillis() - hb < 5_000L
+        if (flag && !alive) {
+            prefs.edit().putBoolean(FocusWatchService.KEY_RUNNING, false).apply()
+        }
+        promise.resolve(alive)
+    }
+
+    /** 读取真实安装包版本与最近安装/更新时间（用来替代界面里写死的版本号） */
+    @ReactMethod
+    fun getAppInfo(promise: Promise) {
+        try {
+            val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.packageManager.getPackageInfo(
+                    ctx.packageName,
+                    android.content.pm.PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            }
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pi.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pi.versionCode.toLong()
+            }
+            promise.resolve(
+                Arguments.createMap().apply {
+                    putString("versionName", pi.versionName ?: "")
+                    putDouble("versionCode", code.toDouble())
+                    putDouble("installedAt", pi.lastUpdateTime.toDouble())
+                }
+            )
+        } catch (e: Exception) {
+            promise.reject("app_info_failed", e)
+        }
+    }
+
+    /** 电池优化白名单状态与厂商识别（自启动没有统一 API，只能按厂商引导） */
+    @ReactMethod
+    fun getKeepAliveStatus(promise: Promise) {
+        val ignoring = try {
+            val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+        } catch (e: Exception) {
+            false
+        }
+        val brand = (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT)
+        val brandLabel = when {
+            brand.contains("xiaomi") || brand.contains("redmi") -> "小米/红米"
+            brand.contains("huawei") || brand.contains("honor") -> "华为/荣耀"
+            brand.contains("oppo") || brand.contains("oneplus") || brand.contains("realme") -> "OPPO/一加/realme"
+            brand.contains("vivo") || brand.contains("iqoo") -> "vivo/iQOO"
+            brand.contains("samsung") -> "三星"
+            else -> Build.MANUFACTURER ?: "Android"
+        }
+        promise.resolve(
+            Arguments.createMap().apply {
+                putBoolean("batteryOptIgnored", ignoring)
+                putString("brandLabel", brandLabel)
+            }
+        )
+    }
+
+    /** 申请忽略电池优化（优先弹系统直达确认框，不支持则退到电池优化列表页） */
+    @ReactMethod
+    fun openBatterySettings(promise: Promise) {
+        val pkgUri = Uri.parse("package:${ctx.packageName}")
+        val candidates = listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        )
+        var ok = false
+        for (i in candidates) {
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (i.resolveActivity(ctx.packageManager) != null) {
+                    ctx.startActivity(i)
+                    ok = true
+                    break
+                }
+            } catch (e: Exception) {
+                // 换下一个兜底页
+            }
+        }
+        promise.resolve(ok)
+    }
+
+    /** 尽量直达本机厂商的「自启动管理」，找不到则退回应用详情页 */
+    @ReactMethod
+    fun openAutoStartSettings(promise: Promise) {
+        val brand = (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT)
+        val byBrand = when {
+            brand.contains("xiaomi") || brand.contains("redmi") -> listOf(
+                Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+            )
+            brand.contains("huawei") || brand.contains("honor") -> listOf(
+                Intent().setClassName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+                Intent().setClassName("com.huawei.systemmanager", "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity")
+            )
+            brand.contains("oppo") || brand.contains("oneplus") || brand.contains("realme") -> listOf(
+                Intent().setClassName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+                Intent().setClassName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+                Intent().setClassName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity")
+            )
+            brand.contains("vivo") || brand.contains("iqoo") -> listOf(
+                Intent().setClassName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+                Intent().setClassName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")
+            )
+            brand.contains("samsung") -> listOf(
+                Intent().setClassName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity")
+            )
+            else -> emptyList()
+        }
+        val fallback = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${ctx.packageName}")
+        )
+        val candidates = byBrand + fallback
+        var ok = false
+        for (i in candidates) {
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (i.resolveActivity(ctx.packageManager) != null) {
+                    ctx.startActivity(i)
+                    ok = true
+                    break
+                }
+            } catch (e: Exception) {
+                // 某些 ROM 隐藏了目标 Activity，继续尝试下一个
+            }
+        }
+        promise.resolve(ok)
     }
 
     /** 取走累积的离开/破功事件，取完即清空 */

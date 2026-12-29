@@ -12,6 +12,8 @@
 - **长期记忆与主动关心**：人设页可维护「她记住的事」（可选自动提炼）；聊天上下文自动附带今日专注、今日摸鱼次数与连续打卡天数；每天首次打开聊天发一条角色口吻的开局问候（按天去重）；最近 50 条聊天记录保存在本机重启不丢。
 - **人设导入导出与历史快照**：人设卡支持导出 JSON（系统分享）与粘贴 JSON 导入（自动清洗校验、强制新建不覆盖原卡，格式与桌面版通用）；自建人设覆盖保存或删除前自动保留最近 10 份快照，可在人设页一键恢复。
 - **一键清除缓存**：「我的 → 清除缓存」实时显示缓存大小并弹窗确认，仅清理 `cacheDir` / `externalCacheDir` 临时文件与图片内存缓存，绝不触碰 AsyncStorage 数据库（任务、人设、设置、聊天记录与记忆均保留）。
+- **全量备份与恢复**：「我的 → 备份与恢复」可导出完整备份（设置含 API Key、自建人设含原 ID、任务、专注记录、摸鱼统计、人设快照与最近 50 条聊天）到系统文件，也支持复制/粘贴文本；恢复前自动留存「恢复前快照」，可一键找回并双向切换。
+- **真实版本号与守护保活**：「我的 → 关于督学」读取系统 PackageInfo 的真实版本与构建号；学习模式设置内提供「忽略电池优化」一键弹窗与厂商自启动设置引导；守护前台服务改为 `START_STICKY` + 会话参数/截止时间持久化 + 5 秒心跳存活判断，被系统回收后按原剩余时间恢复，专注页能识别守护被停并一键重启。
 - **任务清单**：添加、勾选、删除任务，可带预计时长，选定后开始专注。
 - **统计**：今日专注时长、专注轮次与历史记录。
 - **三档守护**（需开启「锁屏与守护」总开关）：
@@ -39,6 +41,9 @@ src/views/              五个页面、锁屏遮罩；设置子页在 src/views/
 src/components/         通用按钮、头像、角色帧动画、Tab 图标、页头等
 src/focusGuard.ts       学习模式守护 JS 侧原生桥与降级
 src/cacheCleaner.ts     缓存统计与清理 JS 侧原生桥与降级
+src/backupFile.ts       全量备份文件 SAF 读写原生桥（SGBackupFile）与降级
+src/core/backup.ts      全量备份构建与逐字段清洗校验（纯函数，可在 Node 单测）
+src/core/chatSync.ts    恢复备份后向常驻 ChatView 同步聊天记录的事件总线
 src/core/               类型、台词、AI 请求、格式化、素材包规则
 src/data/               内置人设与默认设置
 assets/                 图标与头像
@@ -66,10 +71,12 @@ npm run test:parity  # 与同级目录 study-guard 做提示词/记忆纯函数�
 
 ```bash
 npm run build:apk
-# 产物在 android/app/build/outputs/apk/release/，用 adb install -r 安装即可
+# 产物在 android/app/build/outputs/apk/release/app-release.apk，用 adb install -r 安装即可
 ```
 
-> **Windows 长路径注意**：若项目放在层级很深的长路径下（如 `...\2026-09-28-21-21-55\study-guard-mobile`），CMake 编译 `react-native-safe-area-context` 时可能报 `Filename longer than 260 characters`（ninja 按字节计算绝对路径，默认 260 上限）。此时把工程（含真实复制的 `node_modules`，排除 `.cxx`、`build` 缓存）拷到短路径（如 `D:\sg-build`）再执行 `npm run build:apk` 即可正常出包。
+- **真机与模拟器通用**：`android/gradle.properties` 默认配置 `reactNativeArchitectures=arm64-v8a,x86_64`，打出的 APK 同时包含真机（ARM64）与模拟器（x86_64）原生库；如需单架构减小体积可临时改为 `-PreactNativeArchitectures=arm64-v8a`。
+- **Windows 长路径已自动规避**：`android/app/build.gradle` 在 Windows 且工程路径较深时自动把 CMake 暂存目录放到短路径 `D:\sg-cxx`（可用 `-PsgCxxDir=...` 或环境变量 `SG_CXX_BUILD_DIR` 覆盖），同时 `defaultConfig` 传入 `-DCMAKE_OBJECT_PATH_MAX=200` 让 CMake 对过长对象文件路径做哈希缩短，无需手动把工程拷到短目录，也无需开启系统 `LongPathsEnabled` 或管理员权限。
+- 当前 Release 使用 `signingConfigs.debug` 签名，覆盖安装旧版本时签名一致，直接安装不会丢数据；若之前装过签名不同的包需先卸载（卸载会清空本地数据，卸载前请先在 App 内导出全量备份）。
 
 方式二：连接模拟器 / 真机调试 JS（Debug 包运行时要连着 Metro）
 
@@ -86,6 +93,7 @@ npm run android      # 终端 B：通过 Gradle 构建 Debug 包并安装到已�
 | 显示在其他应用上层（`SYSTEM_ALERT_WINDOW`） | 显示守护遮罩 | 需在系统设置「显示在其他应用上层」中手动开启 |
 | 通知（`POST_NOTIFICATIONS`，Android 13+） | 前台服务常驻通知 | 应用内申请 |
 | 查询已安装应用（`QUERY_ALL_PACKAGES`） | 白名单勾选应用列表 | 安装时授予 |
+| 请求忽略电池优化（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`） | 在设置页一键拉起系统白名单授权弹窗，降低守护服务被省电策略杀死的概率 | 用户在系统弹窗确认授予 |
 
 当「使用情况访问」或「悬浮窗」任一未开启时，白名单与深度模式不会启动守护，应用内会如实显示未在守护状态，不做假守护。
 

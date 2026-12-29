@@ -24,6 +24,12 @@ import java.util.Locale
  * 计时和判定必须由独立进程常驻执行，否则「深度模式切出即作废」根本抓不到。
  *
  * 判定逻辑全在原生侧，不依赖 JS —— App 被切走时 JS 逻辑不一定还在跑。
+ *
+ * 防杀与恢复：
+ *   - 返回 START_STICKY，被系统回收后允许系统拉起；
+ *   - 会话参数（模式/白名单/截止时间/破功状态）落 SharedPreferences，
+ *     系统用空 intent 重启服务时按原参数继续，绝不退回 light 或把计时重置满；
+ *   - 每秒更新 heartbeat，isRunning 以心跳新鲜度判断真存活（进程被强杀时 onDestroy 不一定执行）。
  */
 class FocusWatchService : Service() {
 
@@ -34,6 +40,8 @@ class FocusWatchService : Service() {
         const val PREFS = "focus_guard"
         const val KEY_EVENTS = "events"
         const val KEY_RUNNING = "running"
+        const val KEY_HEARTBEAT = "heartbeat"
+        const val KEY_SESSION = "watch_session"
 
         private const val CHANNEL_ID = "focus_guard_watch"
         private const val NOTIF_ID = 4701
@@ -53,9 +61,7 @@ class FocusWatchService : Service() {
     private var failLimit = 3
     private var failAfterMs = 15_000L
 
-    private var totalMs = 25 * 60_000L
-    private var startedAt = 0L
-
+    private var endAt = 0L
     private var awaySince = 0L
     private var awayPkg = ""
     private var fatalLogged = false
@@ -79,44 +85,125 @@ class FocusWatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopSelf()
+            clearSessionAndStop()
             return START_NOT_STICKY
         }
 
-        mode = intent?.getStringExtra("mode") ?: "light"
-        whitelist = intent?.getStringArrayExtra("whitelist")?.toSet() ?: emptySet()
-        personaName = intent?.getStringExtra("personaName") ?: "督学"
-        failLimit = intent?.getIntExtra("failLimit", 3) ?: 3
-        failAfterMs = (intent?.getIntExtra("failAfterSec", 15) ?: 15) * 1000L
-        totalMs = intent?.getLongExtra("remainMs", 25 * 60_000L) ?: 25 * 60_000L
+        if (intent?.action == ACTION_START) {
+            val now = System.currentTimeMillis()
+            mode = intent.getStringExtra("mode") ?: "whitelist"
+            if (mode == "light") {
+                clearSessionAndStop()
+                return START_NOT_STICKY
+            }
+            val wl = intent.getStringArrayExtra("whitelist")
+            whitelist = wl?.toSet() ?: emptySet()
+            personaName = intent.getStringExtra("personaName") ?: "督学"
+            failLimit = intent.getIntExtra("failLimit", 3)
+            failAfterMs = (intent.getIntExtra("failAfterSec", 15)) * 1000L
+            endAt = now + (intent.getLongExtra("remainMs", 25 * 60_000L))
+            awaySince = 0L
+            awayPkg = ""
+            fatalLogged = false
+            sessionFailed = false
+            failCount = 0
+            lastNotifKey = ""
+            persistSession()
+        } else {
+            // 系统回收后重新拉起（intent 为空）：从本地会话恢复
+            if (!restoreSession()) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
 
-        startedAt = System.currentTimeMillis()
-        awaySince = 0L
-        awayPkg = ""
-        fatalLogged = false
-        sessionFailed = false
-        failCount = 0
-        lastNotifKey = ""
-
-        prefs.edit().putBoolean(KEY_RUNNING, true).apply()
+        prefs.edit()
+            .putBoolean(KEY_RUNNING, true)
+            .putLong(KEY_HEARTBEAT, System.currentTimeMillis())
+            .apply()
 
         ensureChannel()
-        startForegroundCompat(buildNotification(totalMs))
+        startForegroundCompat(buildNotification(remainNow()))
 
         handler.removeCallbacks(runnable)
         handler.post(runnable)
-        return START_NOT_STICKY
+        return START_STICKY
+    }
+
+    private fun remainNow(): Long = (endAt - System.currentTimeMillis()).coerceAtLeast(0L)
+
+    private fun persistSession() {
+        val arr = JSONArray()
+        for (p in whitelist) arr.put(p)
+        prefs.edit().putString(
+            KEY_SESSION,
+            JSONObject().apply {
+                put("mode", mode)
+                put("whitelist", arr)
+                put("personaName", personaName)
+                put("failLimit", failLimit)
+                put("failAfterSec", failAfterMs / 1000L)
+                put("endAt", endAt)
+                put("sessionFailed", sessionFailed)
+                put("failCount", failCount)
+            }.toString()
+        ).apply()
+    }
+
+    private fun restoreSession(): Boolean {
+        try {
+            val raw = prefs.getString(KEY_SESSION, null) ?: return false
+            val o = JSONObject(raw)
+            mode = o.optString("mode", "light")
+            if (mode != "whitelist" && mode != "deep") return false
+            endAt = o.optLong("endAt", 0L)
+            if (endAt <= System.currentTimeMillis()) return false
+            val arr = o.optJSONArray("whitelist")
+            val list = HashSet<String>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) arr.optString(i)?.let { list.add(it) }
+            }
+            whitelist = list
+            personaName = o.optString("personaName", "督学")
+            failLimit = o.optInt("failLimit", 3)
+            failAfterMs = o.optLong("failAfterSec", 15L) * 1000L
+            sessionFailed = o.optBoolean("sessionFailed", false)
+            failCount = o.optInt("failCount", 0)
+            awaySince = 0L
+            awayPkg = ""
+            fatalLogged = false
+            lastNotifKey = ""
+            return true
+        } catch (e: Exception) {
+            return false
+        }
+    }
+
+    private fun clearSessionAndStop() {
+        stopSelf()
+        prefs.edit()
+            .putBoolean(KEY_RUNNING, false)
+            .putLong(KEY_HEARTBEAT, 0L)
+            .remove(KEY_SESSION)
+            .apply()
     }
 
     private fun tick() {
         // 权限被用户在设置里关掉：继续跑没意义，直接停，避免假守护
         if (!ForegroundWatcher.hasUsagePermission(this)) {
-            stopSelf()
+            clearSessionAndStop()
+            return
+        }
+        // 专注时限已到：JS 不在前台时服务自己收摊，不再空跑
+        if (endAt > 0L && remainNow() <= 0L) {
+            clearSessionAndStop()
             return
         }
 
+        prefs.edit().putLong(KEY_HEARTBEAT, System.currentTimeMillis()).apply()
+
         val now = System.currentTimeMillis()
-        val remain = (totalMs - (now - startedAt)).coerceAtLeast(0L)
+        val remain = remainNow()
         val pkg = ForegroundWatcher.current(this)
         val inStudy = pkg == packageName || whitelist.contains(pkg)
 
@@ -160,6 +247,7 @@ class FocusWatchService : Service() {
                 sessionFailed = true
                 failCount += 1
                 logEvent(away, awayPkg, true)
+                persistSession()
                 if (shouldCover) {
                     overlay.show(labelOf(pkg), personaName, remain, true, failCount, failLimit)
                 }

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useStore } from '../store'
 import PetSprite from '../components/PetSprite'
 import { Avatar } from '../components/Avatar'
-import { openOverlaySettings, openUsageSettings } from '../focusGuard'
+import { openBatterySettings, openOverlaySettings, openUsageSettings } from '../focusGuard'
 import { fmtAway } from '../core/format'
 import { Btn } from '../components/Btn'
 import { C, fmt, S } from '../theme'
@@ -119,14 +119,29 @@ export default function FocusView({ onGoTasks }: { onGoTasks?: () => void }) {
           }}
         >
           <Text style={{ fontSize: 13, color: '#a12222', lineHeight: 19 }}>
-            守护没起来：缺「使用情况访问」或「显示在其他应用上层」权限，现在切出去不会被拦。
+            {!st.perm.usage || !st.perm.overlay
+              ? '守护没起来：缺「使用情况访问」或「显示在其他应用上层」权限，现在切出去不会被拦。'
+              : '守护服务被系统停止了（多半是后台省电限制），现在切出去不会被拦。'}
           </Text>
-          <Text
-            onPress={fixPermission}
-            style={{ fontSize: 13, color: '#e5484d', fontWeight: '600', marginTop: 8 }}
-          >
-            去开启 →
-          </Text>
+          <View style={{ flexDirection: 'row', gap: 18, marginTop: 8 }}>
+            <Text
+              onPress={() => {
+                if (!st.perm.usage || !st.perm.overlay) void fixPermission()
+                else void st.restartWatch()
+              }}
+              style={{ fontSize: 13, color: '#e5484d', fontWeight: '600' }}
+            >
+              {!st.perm.usage || !st.perm.overlay ? '去开启权限 →' : '立即重启守护 →'}
+            </Text>
+            <Text
+              onPress={async () => {
+                await openBatterySettings()
+              }}
+              style={{ fontSize: 13, color: C.accent, fontWeight: '600' }}
+            >
+              电池白名单设置 →
+            </Text>
+          </View>
         </View>
       )}
 

@@ -92,10 +92,31 @@ android {
         applicationId 'com.anonymous.studyguardmobile'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0.0"
+        versionCode 4
+        versionName "1.0.4"
+
+        externalNativeBuild {
+            cmake {
+                // 限制对象文件相对路径长度，让 CMake 自动把长前缀哈希缩短（120 太小会被放弃缩短）
+                arguments '-DCMAKE_OBJECT_PATH_MAX=200'
+            }
+        }
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
+    }
+
+    externalNativeBuild {
+        cmake {
+            // Windows 默认 260 字符路径上限：深层工作区下把 CMake 暂存目录放到同盘短目录（如 D:\sg-cxx）。
+            // 不需要开启系统长路径、不需要管理员权限；可用 -PsgCxxDir=... 或环境变量 SG_CXX_BUILD_DIR 覆盖。
+            def cxxOverride = findProperty('sgCxxDir') ?: System.getenv('SG_CXX_BUILD_DIR')
+            if (cxxOverride) {
+                buildStagingDirectory file(cxxOverride)
+            } else if (System.getProperty('os.name').toLowerCase().contains('win') && projectDir.absolutePath.length() > 45) {
+                def driveRoot = projectDir.absolutePath.substring(0, 3)
+                buildStagingDirectory new File(driveRoot + 'sg-cxx')
+            }
+        }
     }
     signingConfigs {
         debug {

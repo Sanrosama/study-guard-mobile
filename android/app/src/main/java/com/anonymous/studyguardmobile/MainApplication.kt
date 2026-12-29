@@ -16,6 +16,7 @@ import expo.modules.ExpoReactHostFactory
 
 import com.anonymous.studyguardmobile.focus.FocusGuardPackage
 import com.anonymous.studyguardmobile.cache.CacheCleanerPackage
+import com.anonymous.studyguardmobile.data.BackupPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -28,6 +29,8 @@ class MainApplication : Application(), ReactApplication {
           add(FocusGuardPackage())
           // 缓存统计与清理模块（只清 cache 目录，不动存档数据库）
           add(CacheCleanerPackage())
+          // 全量备份文件的保存/读取（SAF 系统文件选择器）
+          add(BackupPackage())
         }
     )
   }

@@ -9,6 +9,7 @@ import { fmtAway } from './core/format'
 import {
   checkPermissions,
   ensureNotificationPermission,
+  getKeepAliveStatus,
   isRunning,
   isSupported,
   pollEvents,
@@ -17,8 +18,12 @@ import {
   type AwayEvent,
   type PermState,
 } from './focusGuard'
+import { buildFullBackup, parseFullBackup, type FullBackupFile } from './core/backup'
+import { emitChatRestored } from './core/chatSync'
 
 const STORAGE_KEY = 'study-guard-mobile-v1'
+const CHAT_STORAGE_KEY = 'study-guard-mobile-chat-v1'
+const PRE_RESTORE_KEY = 'sg-pre-restore-backup-v1'
 
 // 批量导入时同一毫秒会连续 addTask 多次，纯 Date.now() 会撞 id（渲染重复 key、勾选串台）
 let taskSeq = 0
@@ -80,6 +85,16 @@ interface Store extends PersistState {
   refreshPerm: () => Promise<PermState>
   /** 当前这一轮守护是否真的在跑（原生服务） */
   watchAlive: boolean
+  /** 手动重新拉起守护（权限补齐或服务被系统停止后点「重新开启」） */
+  restartWatch: () => Promise<void>
+  /** 电池优化白名单与厂商品牌信息（防杀后台引导） */
+  batteryOptIgnored: boolean
+  brandLabel: string
+  refreshKeepAlive: () => Promise<void>
+  /** 全量数据备份与恢复（导出/恢复为 JSON 字符串，供原生文件选择器存取） */
+  exportFullBackup: (appVersion?: string) => Promise<string>
+  restoreFullBackup: (rawText: string) => Promise<{ ok: boolean; message: string }>
+  restorePreRestoreBackup: () => Promise<{ ok: boolean; message: string }>
 }
 
 const StoreCtx = createContext<Store | null>(null)
@@ -108,6 +123,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [lastAway, setLastAway] = useState<{ ms: number; label: string } | null>(null)
   const [perm, setPerm] = useState<PermState>({ usage: false, overlay: false, notification: false })
   const [watchAlive, setWatchAlive] = useState(false)
+  const [batteryOptIgnored, setBatteryOptIgnored] = useState(false)
+  const [brandLabel, setBrandLabel] = useState('')
 
   const activeTaskId = useRef<string | undefined>(undefined)
   const nudgeCount = useRef(0)
@@ -325,6 +342,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const started = awayStart.current
         awayStart.current = 0
         void onReturn(started > 0 ? Date.now() - started : 0)
+        // 从系统电池/自启动设置页回来时，同步最新白名单状态
+        void getKeepAliveStatus().then((k) => {
+          setBatteryOptIgnored(k.batteryOptIgnored)
+          setBrandLabel(k.brandLabel)
+        })
       }
     })
     return () => sub.remove()
@@ -339,6 +361,39 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setWatchAlive(false)
     }
   }, [running, phase])
+
+  // 专注中定期核对原生守护心跳：服务若被系统省电杀掉，4 秒内就把 watchAlive 置 false 提示用户
+  useEffect(() => {
+    if (!running || phase !== 'focus' || !settings.lockEnabled || settings.studyMode === 'light') return
+    let aliveFlag = true
+    const check = async () => {
+      const ok = await isRunning()
+      if (aliveFlag) setWatchAlive(ok)
+    }
+    void check()
+    const t = setInterval(() => { void check() }, 4000)
+    return () => {
+      aliveFlag = false
+      clearInterval(t)
+    }
+  }, [running, phase, settings.lockEnabled, settings.studyMode])
+
+  const refreshKeepAlive = async () => {
+    const k = await getKeepAliveStatus()
+    setBatteryOptIgnored(k.batteryOptIgnored)
+    setBrandLabel(k.brandLabel)
+  }
+
+  useEffect(() => {
+    if (loaded) void refreshKeepAlive()
+  }, [loaded])
+
+  const restartWatch = async () => {
+    const p = await checkPermissions()
+    setPerm(p)
+    if (!p.usage || !p.overlay) return
+    await beginWatch(latest.current.remainingMs, sessionSeq.current)
+  }
 
   const refreshPerm = async () => {
     const p = await checkPermissions()
@@ -557,6 +612,97 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     updateSettings({ personaId: restored.id })
   }
 
+  // ---------- 全量数据备份与恢复 ----------
+
+  const latestPersist = useRef({ settings, customPersonas, tasks, sessions, awayStats, personaSnapshots })
+  latestPersist.current = { settings, customPersonas, tasks, sessions, awayStats, personaSnapshots }
+
+  const buildCurrentFullJson = async (appVersion?: string): Promise<string> => {
+    let chatArr: unknown[] = []
+    try {
+      const raw = await AsyncStorage.getItem(CHAT_STORAGE_KEY)
+      const parsed = raw ? JSON.parse(raw) : []
+      if (Array.isArray(parsed)) chatArr = parsed
+    } catch {
+      // 聊天记录读取失败不阻塞主数据备份
+    }
+    const p = latestPersist.current
+    return buildFullBackup({ ...p, chatHistory: chatArr }, appVersion)
+  }
+
+  const applyFullBackupData = async (b: FullBackupFile): Promise<void> => {
+    // 先停掉正在跑的计时与守护，避免恢复后旧计时器用新设置继续走
+    sessionSeq.current += 1
+    await stopWatch()
+    setWatchAlive(false)
+    setRunning(false)
+    setPhase('idle')
+    setRound(0)
+    setRemainingMs(b.data.settings.focusMin * 60000)
+    nudgeCount.current = 0
+    failRef.current = 0
+    setFailCount(0)
+
+    const persist = {
+      settings: b.data.settings,
+      customPersonas: b.data.customPersonas,
+      tasks: b.data.tasks,
+      sessions: b.data.sessions,
+      awayStats: b.data.awayStats,
+      personaSnapshots: b.data.personaSnapshots,
+    }
+    // 直接落盘 + 更新内存 state 双写，保证退出重开或界面立即看到的数据一致
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persist))
+    await AsyncStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(b.chatHistory.slice(-50)))
+
+    setSettings(b.data.settings)
+    setCustomPersonas(b.data.customPersonas)
+    setTasks(b.data.tasks)
+    setSessions(b.data.sessions)
+    setAwayStats(b.data.awayStats)
+    setPersonaSnapshots(b.data.personaSnapshots)
+    emitChatRestored(b.chatHistory.slice(-50))
+  }
+
+  const exportFullBackup = (appVersion?: string) => buildCurrentFullJson(appVersion)
+
+  const restoreFullBackup = async (rawText: string): Promise<{ ok: boolean; message: string }> => {
+    const parsed = parseFullBackup(rawText, DEFAULT_SETTINGS)
+    if (!parsed.ok) return { ok: false, message: parsed.error }
+    try {
+      // 后悔药：先把当前完整状态存到独立的恢复前备份里
+      const beforeJson = await buildCurrentFullJson()
+      await AsyncStorage.setItem(PRE_RESTORE_KEY, JSON.stringify({ at: Date.now(), raw: beforeJson }))
+      await applyFullBackupData(parsed.backup)
+      const d = parsed.backup.data
+      return {
+        ok: true,
+        message: `已恢复：任务 ${d.tasks.length} 项、自建人设 ${d.customPersonas.length} 个、专注记录 ${d.sessions.length} 条、聊天记录 ${parsed.backup.chatHistory.length} 条。恢复前的状态已自动留存，可随时找回。`,
+      }
+    } catch (e: any) {
+      return { ok: false, message: `恢复过程中出错，原数据未覆盖完成：${e?.message || '未知错误'}` }
+    }
+  }
+
+  const restorePreRestoreBackup = async (): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const raw = await AsyncStorage.getItem(PRE_RESTORE_KEY)
+      if (!raw) {
+        return { ok: false, message: '还没有可找回的「恢复前自动备份」。执行过一次「从备份恢复」后，这里会自动保留恢复前的数据。' }
+      }
+      const item = JSON.parse(raw)
+      const parsed = parseFullBackup(item?.raw || '', DEFAULT_SETTINGS)
+      if (!parsed.ok) return { ok: false, message: '恢复前备份文件损坏，无法找回。' }
+      // 找回前也把当前状态再存一份，允许来回切换，绝不单向丢数据
+      const curJson = await buildCurrentFullJson()
+      await AsyncStorage.setItem(PRE_RESTORE_KEY, JSON.stringify({ at: Date.now(), raw: curJson }))
+      await applyFullBackupData(parsed.backup)
+      return { ok: true, message: '已找回恢复前的数据（再次点击可在两份之间切换）。' }
+    } catch (e: any) {
+      return { ok: false, message: `找回失败：${e?.message || '未知错误'}` }
+    }
+  }
+
   const store: Store = {
     settings, customPersonas, tasks, sessions,
     persona, phase, running, remainingMs, round, quote,
@@ -566,6 +712,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     restorePersonaSnapshot, personaSnapshots,
     todayMin, todayAwayCount, streak,
     failCount, lastAway, clearAway, perm, refreshPerm, watchAlive,
+    restartWatch, batteryOptIgnored, brandLabel, refreshKeepAlive,
+    exportFullBackup, restoreFullBackup, restorePreRestoreBackup,
   }
 
   if (!loaded) return null
