@@ -4,14 +4,24 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  Pressable,
   ScrollView,
   Text,
   TextInput,
+  ToastAndroid,
   View,
 } from 'react-native'
+import Svg, { Path } from 'react-native-svg'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useStore } from '../store'
 import { onChatRestored } from '../core/chatSync'
+import {
+  cancelVoiceInput,
+  isVoiceInputSupported,
+  pollVoiceState,
+  startVoiceInput,
+  stopVoiceInput,
+} from '../voiceInput'
 import {
   buildDailyGreeting,
   chatWithAgent,
@@ -55,6 +65,13 @@ export default function ChatView({ onOpenAiSettings }: { onOpenAiSettings?: () =
   const [chatLoaded, setChatLoaded] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
+  // 语音输入状态：listening（正在收音）→ processing（停止收音等最终结果）→ 填入输入框
+  const [voiceState, setVoiceState] = useState<'idle' | 'listening' | 'processing'>('idle')
+  const [voicePreview, setVoicePreview] = useState('')
+  const [voiceHint, setVoiceHint] = useState('')
+  const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const lastPartialRef = useRef('')
+  const processStartRef = useRef(0)
   const [structuring, setStructuring] = useState(false)
   const [draft, setDraft] = useState<PlanItem[] | null>(null)
   const scrollRef = useRef<React.ElementRef<typeof ScrollView> | null>(null)
@@ -82,6 +99,103 @@ export default function ChatView({ onOpenAiSettings }: { onOpenAiSettings?: () =
 
   // 全量备份恢复时，立即把界面上的聊天记录切到恢复后的版本（落盘由下面的持久化 effect 负责）
   useEffect(() => onChatRestored((items) => setMsgs(items)), [])
+
+  // 语音输入轮询（与原生守护模块一致走轮询，避开 bridgeless 事件通道坑）
+  const voiceDoneHandledRef = useRef(true)
+
+  const appendVoiceText = (text: string) => {
+    const t = text.trim()
+    if (!t) return
+    setInput((prev) => (prev.trim() ? prev.replace(/\s+$/, '') + ' ' : '') + t)
+  }
+
+  const finishVoice = (s: { status: string; finalText?: string; partial?: string; error?: string }) => {
+    if (voiceDoneHandledRef.current) return
+    voiceDoneHandledRef.current = true
+    setVoiceState('idle')
+    setVoicePreview('')
+    if (s.status === 'done') {
+      const text = (s.finalText || s.partial || '').trim()
+      if (text) {
+        appendVoiceText(text)
+        setVoiceHint('')
+      } else {
+        const msg = s.error || '没听清刚才那句话，靠近麦克风再试一次吧'
+        setVoiceHint(msg)
+        ToastAndroid.show(msg, ToastAndroid.SHORT)
+      }
+    } else if (s.status === 'error') {
+      const msg = s.error || '语音识别出错，建议直接用键盘自带的语音输入'
+      setVoiceHint(msg)
+      ToastAndroid.show(msg, ToastAndroid.SHORT)
+    }
+  }
+
+  useEffect(() => {
+    if (voiceState === 'idle') return
+    let cancelled = false
+    const timer = setInterval(async () => {
+      const s = await pollVoiceState()
+      if (cancelled || !s) return
+      if (s.partial) {
+        lastPartialRef.current = s.partial
+        setVoicePreview(s.partial)
+      }
+      if (s.status === 'done' || s.status === 'cancelled' || s.status === 'error') {
+        finishVoice(s)
+      } else if (voiceState === 'processing' && Date.now() - processStartRef.current > 7000) {
+        // 部分国产 ROM 的识别器在 stopListening 后不回调 onResults：拿最后一版实时结果兜底，绝不白说
+        finishVoice({
+          ...s,
+          status: lastPartialRef.current ? 'done' : 'error',
+          finalText: lastPartialRef.current,
+          error: '等待识别结果超时，请再试一次（也可直接用键盘自带语音输入）',
+        })
+      }
+    }, 150)
+    return () => { cancelled = true; clearInterval(timer) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceState])
+
+  // 离开 App 时释放麦克风
+  useEffect(() => () => { void cancelVoiceInput() }, [])
+
+  const toggleVoice = async () => {
+    if (!isVoiceInputSupported()) return
+    if (voiceState === 'listening') {
+      try {
+        await stopVoiceInput()
+      } catch (e: any) {
+        setVoiceHint(String(e?.message || '停止语音识别失败'))
+      }
+      processStartRef.current = Date.now()
+      setVoiceState('processing')
+      return
+    }
+    if (voiceState === 'processing') return
+    setVoiceHint('')
+    setVoicePreview('')
+    lastPartialRef.current = ''
+    try {
+      const s = await startVoiceInput()
+      if (!s) return
+      voiceDoneHandledRef.current = false
+      setVoicePreview(s.partial || '')
+      setVoiceState(s.status === 'processing' ? 'processing' : 'listening')
+    } catch (e: any) {
+      const msg = String(e?.message || '无法启动语音识别，可改用手机键盘自带的语音输入')
+      setVoiceHint(msg)
+      ToastAndroid.show(msg, ToastAndroid.LONG)
+    }
+  }
+
+  const cancelVoice = async () => {
+    voiceDoneHandledRef.current = true
+    setVoiceState('idle')
+    setVoicePreview('')
+    setVoiceHint('')
+    await cancelVoiceInput()
+  }
 
   // 聊天记录落盘：切后台或重启 App 后对话还在
   useEffect(() => {
@@ -386,33 +500,125 @@ export default function ChatView({ onOpenAiSettings }: { onOpenAiSettings?: () =
             </Text>
           </View>
         )}
-        <View style={{ flexDirection: 'row', padding: 10, gap: 8 }}>
-          <TextInput
-            value={input}
-            onChangeText={setInput}
-            placeholder={`和${p.name}聊聊，或让它排个计划…`}
-            placeholderTextColor={C.sub}
-            multiline
+        <View style={{ paddingHorizontal: 12, paddingBottom: 10, paddingTop: 4, backgroundColor: C.bg }}>
+          {(voiceState !== 'idle' || !!voiceHint) && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6, paddingHorizontal: 4 }}>
+              {voiceState !== 'idle' && (
+                <View
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 4,
+                    backgroundColor: voiceState === 'listening' ? C.danger : C.accent,
+                  }}
+                />
+              )}
+              <Text
+                style={{ flex: 1, fontSize: 12, color: voiceState !== 'idle' ? C.text : C.danger }}
+                numberOfLines={2}
+              >
+                {voiceState === 'listening'
+                  ? voicePreview
+                    ? `听到：${voicePreview}`
+                    : '正在听你说，说完点一下右侧麦克风…'
+                  : voiceState === 'processing'
+                    ? voicePreview
+                      ? `识别中：${voicePreview}`
+                      : '正在转成文字…'
+                    : voiceHint}
+              </Text>
+              {voiceState !== 'idle' && (
+                <Text onPress={cancelVoice} style={{ fontSize: 12, color: C.sub, paddingHorizontal: 6, paddingVertical: 2 }}>
+                  取消
+                </Text>
+              )}
+            </View>
+          )}
+          <View
             style={{
-              flex: 1,
-              backgroundColor: C.bg,
-              borderRadius: 12,
-              paddingHorizontal: 12,
-              paddingVertical: 8,
-              fontSize: 15,
-              color: C.text,
-              maxHeight: 100,
+              backgroundColor: C.card,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: voiceState === 'listening' ? '#f2b4b7' : '#e2e5ee',
+              paddingHorizontal: 14,
+              paddingTop: 8,
+              paddingBottom: 6,
             }}
-          />
-          <Text
-            onPress={send}
-            style={[
-              S.btn,
-              { backgroundColor: busy || !input.trim() ? C.line : p.color, alignSelf: 'flex-end' },
-            ]}
           >
-            <Text style={[S.btnText, { color: busy || !input.trim() ? C.sub : '#fff' }]}>发送</Text>
-          </Text>
+            <TextInput
+              value={input}
+              onChangeText={setInput}
+              placeholder={`和${p.name}聊聊，或让它排个计划…`}
+              placeholderTextColor={C.sub}
+              multiline
+              style={{
+                fontSize: 15,
+                color: C.text,
+                paddingVertical: 4,
+                minHeight: 30,
+                maxHeight: 100,
+                textAlignVertical: 'top',
+              }}
+            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10, marginTop: 2 }}>
+              {isVoiceInputSupported() && (
+                <Pressable
+                  onPress={toggleVoice}
+                  disabled={busy}
+                  accessibilityLabel={voiceState === 'listening' ? '停止语音输入' : '开始语音输入'}
+                  style={({ pressed }) => ({
+                    width: 32,
+                    height: 32,
+                    borderRadius: 16,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: voiceState !== 'idle' ? '#fff0f0' : pressed ? '#f2f4f9' : 'transparent',
+                    opacity: busy ? 0.45 : 1,
+                  })}
+                >
+                  <Svg
+                    width={19}
+                    height={19}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke={voiceState !== 'idle' ? C.danger : '#565d72'}
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <Path d="M9 5.5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10.5a7 7 0 0 0 14 0M12 17.5V21" />
+                  </Svg>
+                </Pressable>
+              )}
+              <Pressable
+                onPress={send}
+                disabled={busy || !input.trim()}
+                accessibilityLabel="发送"
+                style={({ pressed }) => ({
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: busy || !input.trim() ? '#e5e8f0' : '#202534',
+                  opacity: pressed ? 0.85 : 1,
+                })}
+              >
+                <Svg
+                  width={16}
+                  height={16}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke={busy || !input.trim() ? C.sub : '#ffffff'}
+                  strokeWidth={2.4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <Path d="M12 19V5M5 12l7-7 7 7" />
+                </Svg>
+              </Pressable>
+            </View>
+          </View>
         </View>
       </View>
 

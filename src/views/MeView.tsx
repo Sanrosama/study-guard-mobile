@@ -28,7 +28,7 @@ export default function MeView({ sub, setSub }: { sub: MeSub; setSub: (s: MeSub)
   const [cacheInfo, setCacheInfo] = useState<CacheInfo | null>(null)
   const [cacheFailed, setCacheFailed] = useState(false)
   const [clearing, setClearing] = useState(false)
-  const [verLabel, setVerLabel] = useState('v1.0.4')
+  const [verLabel, setVerLabel] = useState('v1.0.5')
 
   useEffect(() => {
     void getAppVersion().then((v) => {

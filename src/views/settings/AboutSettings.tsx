@@ -19,7 +19,7 @@ export function AboutSettings() {
     void getAppVersion().then(setInfo)
   }, [])
 
-  const versionLabel = info ? `v${info.versionName}（构建号 ${info.versionCode}）` : 'v1.0.4'
+  const versionLabel = info ? `v${info.versionName}（构建号 ${info.versionCode}）` : 'v1.0.5'
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={PAGE_PAD}>

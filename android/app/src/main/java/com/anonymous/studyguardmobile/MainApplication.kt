@@ -17,6 +17,7 @@ import expo.modules.ExpoReactHostFactory
 import com.anonymous.studyguardmobile.focus.FocusGuardPackage
 import com.anonymous.studyguardmobile.cache.CacheCleanerPackage
 import com.anonymous.studyguardmobile.data.BackupPackage
+import com.anonymous.studyguardmobile.voice.VoiceInputPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -31,6 +32,8 @@ class MainApplication : Application(), ReactApplication {
           add(CacheCleanerPackage())
           // 全量备份文件的保存/读取（SAF 系统文件选择器）
           add(BackupPackage())
+          // 语音输入（调用系统 SpeechRecognizer，结果先填进输入框）
+          add(VoiceInputPackage())
         }
     )
   }

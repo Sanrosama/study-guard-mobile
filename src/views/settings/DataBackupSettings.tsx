@@ -177,7 +177,7 @@ export function DataBackupSettings() {
           <Btn label="找回恢复前的数据" onPress={doUndoRestore} />
         </View>
 
-        <Text style={[S.hint, { textAlign: 'center' }]}>当前版本：v{ver || '1.0.4'}</Text>
+        <Text style={[S.hint, { textAlign: 'center' }]}>当前版本：v{ver || '1.0.5'}</Text>
       </ScrollView>
 
       <Modal
